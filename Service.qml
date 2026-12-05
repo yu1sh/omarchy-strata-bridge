@@ -14,7 +14,7 @@ Item {
 
   property var shell: null
 
-  // The last sync's outcome: null before the first, else { ok, changed, errors, warnings }.
+  // The last sync's outcome: null before the first, else { ok, changed, errors, warnings, strataMissing }.
   property var lastSync: null
   readonly property string bridge: String(Qt.resolvedUrl("bin/strata-bridge")).replace(/^file:\/\//, "")
 
@@ -48,6 +48,8 @@ Item {
         root.notify(strings.t("notify.failed.title"), report && report.errors.length > 0 ? report.errors[0] : strings.t("notify.failed.body"))
       } else if (report && report.changed > 0) {
         root.notify(strings.t("notify.synced.title"), strings.tn("notify.synced.body", report.changed).arg(Commons.I18n.formatNumber(report.changed)))
+      } else if (!failed && report.strataMissing) {
+        root.notify(strings.t("notify.strataMissing.title"), strings.t("strata.missing"))
       }
     }
   }

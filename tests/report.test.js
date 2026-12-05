@@ -21,12 +21,54 @@ test("parseSync keeps counts and cleaned lines only", () => {
   assert.ok(!/[<>]/.test(report.errors[0]))
   assert.strictEqual(Report.parseSync("not json"), null)
   assert.strictEqual(Report.parseSync("[]"), null)
-  assert.strictEqual(Report.parseSync(JSON.stringify({ ok: true, changed: [], errors: [], warnings: [] })).ok, true)
+  assert.deepStrictEqual(Report.parseSync('{"ok":true}'), { ok: true, changed: 0, errors: [], warnings: [], strataMissing: false })
+})
+
+test("parseSync distinguishes missing Strata from an empty registry without reporting failure", () => {
+  const missing = Report.parseSync('{"ok":true,"strata":false,"models":[]}')
+  const empty = Report.parseSync('{"ok":true,"strata":true,"models":[]}')
+  assert.deepStrictEqual(missing, { ok: true, changed: 0, errors: [], warnings: [], strataMissing: true })
+  assert.deepStrictEqual(empty, { ...missing, strataMissing: false })
 })
 
 test("parseStatus counts models, running ones and problems", () => {
   const status = Report.parseStatus(JSON.stringify({ models: [{ id: "x", unit: "active" }, { id: "y", unit: "inactive" }, { id: "z", unit: "activating" }], problems: ["p"], strata: true, engine: true }))
-  assert.deepStrictEqual(status, { total: 3, running: 2, problems: 1 })
+  assert.deepStrictEqual(status, { total: 3, running: 2, problems: 1, strataMissing: false })
   assert.strictEqual(Report.parseStatus("{}"), null)
-  assert.strictEqual(Report.parseStatus(JSON.stringify({ models: [], strata: false, engine: true })).problems, 1)
+})
+
+test("parseStatus distinguishes missing Strata from zero models without adding a problem", () => {
+  const empty = { total: 0, running: 0, problems: 0, strataMissing: false }
+  assert.deepStrictEqual(Report.parseStatus('{"models":[],"strata":false,"engine":true}'), { ...empty, strataMissing: true })
+  assert.deepStrictEqual(Report.parseStatus('{"models":[],"strata":true,"engine":true}'), empty)
+  assert.deepStrictEqual(Report.parseStatus('{"models":[]}'), empty)
+  assert.strictEqual(Report.parseStatus('{"models":[],"strata":false,"engine":false}').problems, 1)
+})
+
+test("parseStatus counts missing Strata as a problem when a model is registered", () => {
+  const status = { models: [{ unit: "inactive" }], strata: false, engine: true }
+  assert.deepStrictEqual(Report.parseStatus(JSON.stringify(status)), {
+    total: 1, running: 0, problems: 1, strataMissing: true
+  })
+  assert.strictEqual(Report.parseStatus(JSON.stringify({ ...status, engine: false })).problems, 1)
+})
+
+test("the service reports the change count before falling back to the Strata setup hint", () => {
+  const service = fs.readFileSync(path.join(__dirname, "..", "Service.qml"), "utf8")
+  const [, handler] = service.match(/onExited: function\(exitCode\) \{([\s\S]*?)^    \}/m)
+  const onExited = new Function("exitCode", "Report", "syncOutput", "root", "strings", "Commons", handler)
+  const strings = {
+    t: key => key,
+    tn: (key, count) => ({ arg: number => `${key} ${count} ${number}` })
+  }
+  const Commons = { I18n: { formatNumber: String } }
+  const notifications = []
+  const root = { notify: (...args) => notifications.push(args) }
+
+  onExited(0, Report, { text: '{"ok":true,"strata":false,"changed":["a","b"]}' }, root, strings, Commons)
+  onExited(0, Report, { text: '{"ok":true,"strata":false,"changed":[]}' }, root, strings, Commons)
+  assert.deepStrictEqual(notifications, [
+    ["notify.synced.title", "notify.synced.body 2 2"],
+    ["notify.strataMissing.title", "strata.missing"]
+  ])
 })

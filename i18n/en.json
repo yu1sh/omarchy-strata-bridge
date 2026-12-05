@@ -3,6 +3,8 @@
   "tooltip.models": { "one": "%1 Strata model", "other": "%1 Strata models" },
   "tooltip.running": { "one": "%1 running", "other": "%1 running" },
   "tooltip.problems": { "one": "%1 problem", "other": "%1 problems" },
+  "strata.missing": "Strata is not installed. Install it from the Strata website.",
+  "notify.strataMissing.title": "Strata setup",
   "notify.synced.title": "Strata models",
   "notify.synced.body": { "one": "%1 change made so omarchy models can use them", "other": "%1 changes made so omarchy models can use them" },
   "notify.failed.title": "Strata models need attention",

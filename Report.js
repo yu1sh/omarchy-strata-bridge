@@ -20,13 +20,14 @@ function parseSync(text) {
     if (!report || typeof report !== "object" || Array.isArray(report)) return null
     var errors = Array.isArray(report.errors) ? report.errors.map(function(line) { return safeText(line) }) : []
     var warnings = Array.isArray(report.warnings) ? report.warnings.map(function(line) { return safeText(line) }) : []
-    return { ok: report.ok === true && errors.length === 0, changed: count(report.changed), errors: errors, warnings: warnings }
+    return { ok: report.ok === true && errors.length === 0, changed: count(report.changed), errors: errors, warnings: warnings,
+      strataMissing: report.strata === false }
   } catch (e) {
     return null
   }
 }
 
-// The JSON `strata-bridge status --json` prints: counts only, so nothing untrusted is shown.
+// The JSON `strata-bridge status --json` prints, reduced to counts and Strata availability.
 function parseStatus(text) {
   try {
     var status = JSON.parse(text)
@@ -37,8 +38,9 @@ function parseStatus(text) {
       if (model && (model.unit === "active" || model.unit === "activating")) running++
     }
     var problems = Array.isArray(status.problems) ? status.problems.length : 0
-    if (status.strata === false || status.engine === false) problems++
-    return { total: status.models.length, running: running, problems: problems }
+    var strataMissing = status.strata === false
+    if (status.engine === false || (strataMissing && status.models.length > 0)) problems++
+    return { total: status.models.length, running: running, problems: problems, strataMissing: strataMissing }
   } catch (e) {
     return null
   }

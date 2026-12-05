@@ -12,6 +12,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -359,6 +360,51 @@ class Cleanup(InProcessBridge):
     status = json.loads(output.getvalue())
     self.assertTrue(status["strata"])
     self.assertTrue(status["engine"])
+
+
+class CleanInstallDiagnostics(unittest.TestCase):
+  def setUp(self):
+    clean_home = tempfile.TemporaryDirectory()
+    self.addCleanup(clean_home.cleanup)
+    self.strata = Path(clean_home.name, "strata")
+    self.env = dict(os.environ, HOME=clean_home.name, STRATA_BRIDGE_STRATA=str(self.strata),
+                    STRATA_BRIDGE_ENGINE=str(Path(clean_home.name, "missing-engine")))
+
+  def cli(self, *args):
+    result = subprocess.run([sys.executable, BRIDGE, *args], env=self.env, capture_output=True, text=True, timeout=10)
+    self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+    self.assertEqual(result.stderr, "")
+    return result.stdout
+
+  def test_missing_strata_is_an_install_hint_even_with_discovery_enabled(self):
+    for command in ("sync", "status"):
+      with self.subTest(command=command):
+        self.assertIn("Install it from Strata's site", self.cli(command))
+        result = json.loads(self.cli(command, "--json"))
+        self.assertIs(result["strata"], False)
+        self.assertEqual(result["models"], [])
+    self.cli("discover", "on")
+    report = json.loads(self.cli("sync", "--json"))
+    self.assertIs(report["ok"], True)
+    for key in ("changed", "errors", "models"):
+      self.assertEqual(report[key], [])
+    self.assertEqual(report["warnings"], ["Strata executable not found. Install it from Strata's site."])
+    warning = f"warning: {report['warnings'][0]}\n"
+    self.assertEqual(self.cli("sync", "--quiet"), warning)
+    self.assertEqual(self.cli("sync"), warning)
+
+  def test_installed_strata_with_no_models_is_a_registration_hint(self):
+    self.strata.write_text("#!/bin/sh\n"
+                           "[ \"$*\" = 'launch --list-presets --output json' ] || exit 1\n"
+                           "printf '%s\\n' '{\"presets\":[]}'\n")
+    self.strata.chmod(0o700)
+    self.cli("discover", "on")
+    for command in ("sync", "status"):
+      with self.subTest(command=command):
+        self.assertIn("Run `strata-bridge add`", self.cli(command))
+        result = json.loads(self.cli(command, "--json"))
+        self.assertIs(result["strata"], True)
+        self.assertEqual(result["models"], [])
 
 
 class ServerCheck(unittest.TestCase):

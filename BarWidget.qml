@@ -16,6 +16,7 @@ Ui.BarWidget {
   property int total: 0
   property int running: 0
   property int problems: 0
+  property bool strataMissing: false
 
   readonly property string bridge: String(Qt.resolvedUrl("bin/strata-bridge")).replace(/^file:\/\//, "")
 
@@ -37,6 +38,7 @@ Ui.BarWidget {
       root.total = status.total
       root.running = status.running
       root.problems = status.problems
+      root.strataMissing = status.strataMissing
     }
   }
 
@@ -52,11 +54,14 @@ Ui.BarWidget {
     bar: root.bar
     text: "󰚩"
     active: root.problems > 0
-    tooltipText: root.total === 0
-      ? strings.t("tooltip.none")
-      : strings.tn("tooltip.models", root.total).arg(Commons.I18n.formatNumber(root.total))
+    tooltipText: {
+      if (root.total === 0)
+        return root.strataMissing ? strings.t("strata.missing") : strings.t("tooltip.none")
+      var counts = strings.tn("tooltip.models", root.total).arg(Commons.I18n.formatNumber(root.total))
         + " · " + strings.tn("tooltip.running", root.running).arg(Commons.I18n.formatNumber(root.running))
         + (root.problems > 0 ? " · " + strings.tn("tooltip.problems", root.problems).arg(Commons.I18n.formatNumber(root.problems)) : "")
+      return root.strataMissing ? counts + "\n" + strings.t("strata.missing") : counts
+    }
     onPressed: function(mouseButton) {
       if (!syncProcess.running) syncProcess.running = true
     }

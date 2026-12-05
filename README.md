@@ -26,9 +26,8 @@ share` publishes over Tailscale) forwards requests untouched, so Strata itself e
 
 ## Install and enable
 
-The plugin is already at `~/.config/omarchy/plugins/yu1sh.strata-bridge/`. Enable the service (and,
-if you like, the bar widget) in the shell's plugin settings. The service is optional: everything works
-from the command line.
+Place the plugin folder at `~/.config/omarchy/plugins/yu1sh.strata-bridge/`. Enable the service and
+optionally the bar widget in the shell's plugin settings. The CLI works independently of the service.
 
 Put the helper on your PATH if you want to type it short:
 
@@ -45,7 +44,7 @@ That creates `~/.config/omarchy/hooks/post-update.d/50-strata-bridge`, a tiny sc
 
 From a Strata run config (the JSON `strata serve --profile` takes):
 
-    strata-bridge add ~/.local/share/uncensored-opt/strata-uncensored.json
+    strata-bridge add /path/to/strata-run-config.json
 
 or from a `strata launch` preset:
 
@@ -59,6 +58,10 @@ Adding the same config again is a fresh start (edits are taken up). `strata-brid
 registered and which launched presets could be; `strata-bridge status` says whether each model is
 complete; `strata-bridge discover on` registers launched presets automatically at every sync (off by
 default). `strata-bridge forget <id>` removes one model's unit, manifest and port row.
+
+The bridge looks for `omarchy-local-ai` on `PATH`, then in `/usr/bin`, and for `strata` in
+`~/.local/bin`, then on `PATH`. Set `STRATA_BRIDGE_ENGINE` or `STRATA_BRIDGE_STRATA` to an absolute
+executable path to override lookup. A systemd user unit uses its own process environment.
 
 Then use it like any other model:
 
@@ -95,8 +98,9 @@ It refuses to remove a model that is running (stop it first with `omarchy models
 `~/.config/omarchy/hooks/post-update.d/50-strata-bridge`; every unit
 `omarchy-agent-local-model-strata-*.service` it wrote (only files carrying its marker line); every
 manifest `strata-*.json` it wrote and the matching rows in `ports.json`; shares of those models; and
-`~/.local/state/omarchy/strata-bridge/` (registry and derived configs). It does not touch Strata's
-files, your source run configs or model files, or any non-Strata Omarchy model. Afterwards remove the
+its registry and registered models' derived configs under `~/.local/state/omarchy/strata-bridge/`.
+The lock file stays available to concurrent bridge commands. Strata's source configs and model files
+are kept. Afterwards remove the
 plugin (`omarchy plugin remove yu1sh.strata-bridge`, or delete its folder) and the
 `~/.local/bin/strata-bridge` symlink if you made one.
 
@@ -108,15 +112,13 @@ it again to bring it back).
 
 - The engine does not know the model's memory use until it has been started once; until then the
   start check uses the `--peak-*` values or a default (the smaller of 10.4 GiB and 85% of VRAM).
-- The engine can only run one big model at a time on a 12 GB GPU. Starting a Strata model while the
-  llama.cpp model is running is refused by the engine's own memory check; stop the other model first.
+- The engine can refuse to start a Strata model if another model leaves too little available memory.
 - `omarchy models update`/`remove` knows nothing about Strata's files; `remove` only drops the
   manifest and unit (Strata's model files are never deleted).
 - A pair partner sees the model by its id; Strata's own `/`, `/web/` and `/health` endpoints are not
   authenticated by Strata, but the share proxy only forwards `/<id>/v1/*`.
-- Not verified on real hardware: starting a real Strata model through `omarchy models start` (the GPU
-  is held by llama.cpp in this setup), and `omarchy models share`/`pair` over a real Tailscale
-  network. The sandbox tests cover these paths with stand-ins.
+- Real model start through `omarchy models start` and share/pair over Tailscale still need a hardware
+  smoke test. The integration tests exercise these paths with stand-ins.
 
 ## Tests
 

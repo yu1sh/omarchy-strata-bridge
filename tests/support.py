@@ -21,6 +21,7 @@ import subprocess
 import tempfile
 import unittest
 import warnings
+from typing import List
 
 warnings.simplefilter("ignore", ResourceWarning)
 
@@ -51,7 +52,8 @@ def digest(text):
 
 def load_bridge():
   loader = importlib.machinery.SourceFileLoader("strata_bridge_module", BRIDGE)
-  spec = importlib.util.spec_from_loader("strata_bridge_module", loader)
+  spec = importlib.util.spec_from_loader("strata_bridge_module", loader)  # type: ignore[arg-type]
+  assert spec is not None
   module = importlib.util.module_from_spec(spec)
   loader.exec_module(module)
   return module
@@ -76,7 +78,7 @@ class Sandbox:
     self.ports = {RID: free_port(), BIG: free_port()}
     state = os.path.join(self.home, ".local", "state", "omarchy", "agent-local")
     os.makedirs(state)
-    with open(os.path.join(state, "ports.json"), "w") as f:  # the real 11435 is the llama.cpp server's
+    with open(os.path.join(state, "ports.json"), "w") as f:
       json.dump(self.ports, f)
     self.state = state
 
@@ -122,12 +124,14 @@ needs_engine = _needs(engine=True)
 needs_strata = _needs(strata=True)
 needs_engine_and_strata = _needs(engine=True, strata=True)
 
-_gpu = []
+_gpu: List[bool] = []
 
 
 def require_gpu():
   """Skip (with the reason) when the engine sees no supported GPU: it builds manifests for a real card,
   and that is the machine's, not the tests', to provide (a container, a CI runner, a sandbox have none)."""
+  if ENGINE is None:
+    raise unittest.SkipTest("omarchy-local-ai not found")
   if not _gpu:
     try:
       profile = json.loads(subprocess.run([ENGINE, "profile"], capture_output=True, text=True, timeout=60).stdout)

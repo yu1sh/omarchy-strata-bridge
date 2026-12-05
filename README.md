@@ -26,19 +26,33 @@ share` publishes over Tailscale) forwards requests untouched, so Strata itself e
 
 ## Install and enable
 
-Place the plugin folder at `~/.config/omarchy/plugins/yu1sh.strata-bridge/`. Enable the service and
-optionally the bar widget in the shell's plugin settings. The CLI works independently of the service.
+On Omarchy 4.6.0, install and enable the plugin from GitHub:
 
-Put the helper on your PATH if you want to type it short:
+    omarchy plugin add https://github.com/yu1sh/omarchy-strata-bridge --enable --yes
 
-    ln -s ~/.config/omarchy/plugins/yu1sh.strata-bridge/bin/strata-bridge ~/.local/bin/strata-bridge
+Omarchy uses the manifest ID as the checkout directory name:
+`~/.config/omarchy/plugins/yu1sh.strata-bridge/`. Install the post-update hook from that checkout:
 
-Then, once, so the registration survives Omarchy updates:
+    "$HOME/.config/omarchy/plugins/yu1sh.strata-bridge/bin/strata-bridge" install-hook
 
-    strata-bridge install-hook
+The hook at `~/.config/omarchy/hooks/post-update.d/50-strata-bridge` runs `strata-bridge sync --quiet`
+after `omarchy update`. You can configure the optional bar widget in the shell's plugin settings.
 
-That creates `~/.config/omarchy/hooks/post-update.d/50-strata-bridge`, a tiny script that runs
-`strata-bridge sync --quiet` after `omarchy update`. It refuses to overwrite a file it did not write.
+For the short `strata-bridge` commands below, link the helper into `~/.local/bin` if that directory is
+on your `PATH`. If you already made the link, keep it if it points to the checkout above. If it
+points to an old checkout or is dangling, remove that symlink before recreating it:
+
+    mkdir -p "$HOME/.local/bin"
+    ln -s "$HOME/.config/omarchy/plugins/yu1sh.strata-bridge/bin/strata-bridge" "$HOME/.local/bin/strata-bridge"
+
+You can also run the helper by its full path.
+
+## Update
+
+    omarchy plugin update yu1sh.strata-bridge --yes
+
+This fast-forwards the Git checkout in place, so the path used by the hook and generated systemd
+units stays valid.
 
 ## Register models
 
@@ -91,18 +105,20 @@ On another machine: `omarchy models pair <this-pc>` and `omarchy agent --local-m
 
 ## Uninstall
 
-    strata-bridge uninstall          # shows what it would remove
-    strata-bridge uninstall --yes    # removes it
+Stop any running Strata models registered with the bridge using `omarchy models stop strata-<id>`.
+Clean up the bridge before removing its checkout:
 
-It refuses to remove a model that is running (stop it first with `omarchy models stop`). It removes: the hook
+    "$HOME/.config/omarchy/plugins/yu1sh.strata-bridge/bin/strata-bridge" uninstall --yes &&
+        omarchy plugin remove yu1sh.strata-bridge --yes
+
+The bridge uninstaller removes the hook
 `~/.config/omarchy/hooks/post-update.d/50-strata-bridge`; every unit
 `omarchy-agent-local-model-strata-*.service` it wrote (only files carrying its marker line); every
 manifest `strata-*.json` it wrote and the matching rows in `ports.json`; shares of those models; and
 its registry and registered models' derived configs under `~/.local/state/omarchy/strata-bridge/`.
 The lock file stays available to concurrent bridge commands. Strata's source configs and model files
-are kept. Afterwards remove the
-plugin (`omarchy plugin remove yu1sh.strata-bridge`, or delete its folder) and the
-`~/.local/bin/strata-bridge` symlink if you made one.
+are kept. If you created the `~/.local/bin/strata-bridge` symlink, manually remove it after the
+checkout is gone. Omarchy leaves that symlink in place.
 
 To undo only one piece: `strata-bridge remove-hook`, or `strata-bridge forget <id>`. Removing a model
 with `omarchy models remove strata-<id>` also works; it is then not re-created behind your back (add
@@ -110,6 +126,8 @@ it again to bring it back).
 
 ## Known limits
 
+- Install, fast-forward update, hook path, and removal were checked with Omarchy 4.6.0 using a
+  temporary `HOME` and stubbed shell IPC. A live desktop and a second machine still need testing.
 - The engine does not know the model's memory use until it has been started once; until then the
   start check uses the `--peak-*` values or a default (the smaller of 10.4 GiB and 85% of VRAM).
 - The engine can refuse to start a Strata model if another model leaves too little available memory.

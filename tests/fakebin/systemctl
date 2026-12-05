@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""A stand-in for `systemctl --user` for the sandbox tests: it keeps unit state in $FAKE_SD and runs a
+unit's ExecStart and ExecStartPost/ExecStopPost lines the way systemd would. Nothing real is touched."""
+import json, os, shlex, signal, subprocess, sys, time
+
+SD = os.environ["FAKE_SD"]
+os.makedirs(SD, exist_ok=True)
+UNITS = os.path.join(os.path.expanduser("~"), ".config", "systemd", "user")
+
+
+def state_path(unit):
+  return os.path.join(SD, unit + ".json")
+
+
+def load(unit):
+  try:
+    with open(state_path(unit)) as f:
+      return json.load(f)
+  except (OSError, ValueError):
+    return {"active": "inactive", "sub": "dead", "pid": None}
+
+
+def save(unit, state):
+  with open(state_path(unit), "w") as f:
+    json.dump(state, f)
+
+
+def alive(pid):
+  try:
+    os.kill(pid, 0)
+  except OSError:
+    return False
+  try:
+    with open(f"/proc/{pid}/stat") as f:
+      return f.read().split(")")[-1].split()[0] != "Z"
+  except OSError:
+    return False
+
+
+def refresh(unit):
+  state = load(unit)
+  if state["active"] == "active" and state["pid"] and not alive(state["pid"]):
+    state.update(active="failed", sub="failed")
+    save(unit, state)
+  return state
+
+
+def parse(unit):
+  lines = {"ExecStart": [], "ExecStartPost": [], "ExecStopPost": [], "Environment": []}
+  path = os.path.join(UNITS, unit)
+  if not os.path.exists(path):
+    return None
+  for line in open(path):
+    key, _, value = line.rstrip("\n").partition("=")
+    if key in lines:
+      lines[key].append(value)
+  return lines
+
+
+def argv_of(line):
+  ignore = line.startswith("-")
+  return ignore, shlex.split(line.lstrip("-").replace("%%", "%").replace("$$", "$"))
+
+
+def run_post(unit, which, extra_env=None):
+  lines = parse(unit)
+  env = dict(os.environ, **(extra_env or {}))
+  for line in lines[which]:
+    ignore, argv = argv_of(line)
+    result = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=120)
+    if result.returncode != 0 and not ignore:
+      sys.stderr.write(result.stderr or result.stdout)
+      return False
+  return True
+
+
+def start(unit):
+  lines = parse(unit)
+  if lines is None:
+    sys.stderr.write(f"Unit {unit} not found.\n")
+    return 5
+  env = dict(os.environ)
+  for item in lines["Environment"]:
+    for pair in shlex.split(item):
+      k, _, v = pair.partition("=")
+      env[k] = v
+  _, argv = argv_of(lines["ExecStart"][0])
+  log = open(os.path.join(SD, unit + ".log"), "ab")
+  proc = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+  save(unit, {"active": "activating", "sub": "start-post", "pid": proc.pid})
+  ok = run_post(unit, "ExecStartPost")
+  if not ok or not alive(proc.pid):
+    with open(os.path.join(SD, unit + ".log"), "ab") as f:
+      f.write(b"start failed\n")
+    try:
+      os.killpg(proc.pid, signal.SIGTERM)
+    except OSError:
+      pass
+    save(unit, {"active": "failed", "sub": "failed", "pid": None})
+    return 1
+  save(unit, {"active": "active", "sub": "running", "pid": proc.pid})
+  return 0
+
+
+def stop(unit):
+  state = load(unit)
+  if state["pid"] and alive(state["pid"]):
+    try:
+      os.killpg(state["pid"], signal.SIGTERM)
+    except OSError:
+      pass
+    for _ in range(100):
+      if not alive(state["pid"]):
+        break
+      time.sleep(0.1)
+    else:
+      os.killpg(state["pid"], signal.SIGKILL)
+  save(unit, {"active": "inactive", "sub": "dead", "pid": None})
+  if parse(unit):
+    run_post(unit, "ExecStopPost", {"SERVICE_RESULT": "success"})
+  return 0
+
+
+def main(argv):
+  if argv and argv[0] == "--user":
+    argv = argv[1:]
+  if not argv:
+    return 0
+  cmd, rest = argv[0], [a for a in argv[1:] if not a.startswith("--no-block")]
+  if cmd == "show":
+    unit = rest[0]
+    props = [a.split("=", 1)[1] for a in rest[1:] if a.startswith("--property=")]
+    state = refresh(unit)
+    known = os.path.exists(os.path.join(UNITS, unit)) or state["active"] != "inactive"
+    values = {"ActiveState": state["active"], "SubState": state["sub"], "Result": "success", "LoadState": "loaded" if known else "not-found"}
+    for p in props:
+      print(f"{p}={values.get(p, '')}")
+    return 0
+  if cmd == "is-active":
+    unit = [a for a in rest if not a.startswith("-")][0]
+    return 0 if refresh(unit)["active"] in ("active", "activating") else 3
+  if cmd == "start":
+    return start(rest[0])
+  if cmd == "stop":
+    return stop(rest[0])
+  return 0
+
+
+sys.exit(main(sys.argv[1:]))

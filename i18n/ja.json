@@ -1,0 +1,10 @@
+{
+  "tooltip.none": "登録された Strata モデルはありません。strata-bridge add で登録します",
+  "tooltip.models": { "other": "Strata モデル %1 件" },
+  "tooltip.running": { "other": "稼働中 %1 件" },
+  "tooltip.problems": { "other": "問題 %1 件" },
+  "notify.synced.title": "Strata モデル",
+  "notify.synced.body": { "other": "omarchy models で使えるように %1 件を更新しました" },
+  "notify.failed.title": "Strata モデルに対応が必要です",
+  "notify.failed.body": "strata-bridge sync に失敗しました。端末で実行して理由を確認してください。"
+}

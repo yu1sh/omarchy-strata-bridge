@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "yu1sh.strata-bridge",
+  "name": "Strata Bridge",
+  "version": "1.0.0",
+  "author": "yu1sh",
+  "license": "MIT",
+  "description": "Makes models served by Strata usable with omarchy models: start, stop, share, pair and the agents panel.",
+  "kinds": ["service", "bar-widget"],
+  "entryPoints": {
+    "service": "Service.qml",
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Strata models",
+    "description": "How many Strata models are registered as Omarchy local models, and whether any needs attention.",
+    "category": "AI",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

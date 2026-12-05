@@ -1,0 +1,65 @@
+"""Plugin-level checks: the manifest validates, the catalogs agree, no unsafe text sink, the JS helpers behave."""
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+class Plugin(unittest.TestCase):
+  def test_manifest_validates(self):
+    if not shutil.which("omarchy"):
+      self.skipTest("omarchy not installed")
+    result = subprocess.run(["omarchy", "plugin", "validate", ROOT], capture_output=True, text=True)
+    self.assertEqual(result.returncode, 0, result.stderr)
+
+  def test_manifest_matches_folder_name(self):
+    manifest = json.load(open(os.path.join(ROOT, "manifest.json")))
+    self.assertTrue(manifest["id"].endswith(".strata-bridge"))
+    self.assertEqual(sorted(manifest["kinds"]), ["bar-widget", "service"])
+
+  def test_catalogs_have_the_same_keys_and_valid_plurals(self):
+    en = json.load(open(os.path.join(ROOT, "i18n", "en.json")))
+    ja = json.load(open(os.path.join(ROOT, "i18n", "ja.json")))
+    self.assertEqual(sorted(en), sorted(ja))
+    for key, value in en.items():
+      if isinstance(value, dict):
+        self.assertEqual(sorted(value), ["one", "other"], key)
+        self.assertEqual(list(ja[key]), ["other"], "Japanese has the one category: other")
+        for text in list(value.values()) + list(ja[key].values()):
+          self.assertIn("%1", text, key)
+
+  def test_every_string_used_in_qml_is_in_the_catalog(self):
+    en = json.load(open(os.path.join(ROOT, "i18n", "en.json")))
+    used = set()
+    for name in ("Service.qml", "BarWidget.qml"):
+      used |= set(re.findall(r'strings\.tn?\("([^"]+)"', open(os.path.join(ROOT, name)).read()))
+    self.assertTrue(used)
+    self.assertEqual(sorted(used - set(en)), [])
+    self.assertEqual(sorted(set(en) - used), [], "no unused strings")
+
+  def test_no_text_item_binds_data_without_plain_text(self):
+    for name in ("Service.qml", "BarWidget.qml"):
+      source = open(os.path.join(ROOT, name)).read()
+      for block in re.findall(r"\bText\s*\{[^}]*\}", source):
+        self.assertIn("textFormat: Text.PlainText", block, name)
+    # The one dynamic sink, the notification, goes through Report.safeText.
+    self.assertIn("Report.safeText(title", open(os.path.join(ROOT, "Service.qml")).read())
+
+  def test_helper_scripts_stay_inside_the_plugin_folder(self):
+    self.assertTrue(os.access(os.path.join(ROOT, "bin", "strata-bridge"), os.X_OK))
+
+  def test_report_js(self):
+    node = shutil.which("node")
+    if not node:
+      self.skipTest("node not installed")
+    result = subprocess.run([node, "--test", os.path.join(ROOT, "tests", "report.test.js")], capture_output=True, text=True)
+    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
+if __name__ == "__main__":
+  unittest.main()

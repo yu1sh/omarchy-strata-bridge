@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+"""A stand-in for tailscale that keeps its serve config in $FAKE_SD/serve.json."""
+import json, os, sys
+
+SD = os.environ["FAKE_SD"]
+DNS = "testhost.tail1234.ts.net"
+path = os.path.join(SD, "serve.json")
+os.makedirs(SD, exist_ok=True)
+
+
+def load():
+  try:
+    return json.load(open(path))
+  except (OSError, ValueError):
+    return {}
+
+
+a = sys.argv[1:]
+if a[:2] == ["status", "--json"]:
+  print(json.dumps({"BackendState": "Running", "Self": {"DNSName": DNS + ".", "OS": "linux"}, "CertDomains": [DNS], "Peer": {}}))
+elif a[:3] == ["serve", "status", "--json"]:
+  print(json.dumps(load()))
+elif a[:1] == ["serve"] and "--set-path" in a:
+  p = a[a.index("--set-path") + 1]
+  target = a[a.index("--set-path") + 2]
+  config = load()
+  handlers = config.setdefault("Web", {}).setdefault(f"{DNS}:443", {}).setdefault("Handlers", {})
+  if target == "off":
+    handlers.pop(p, None)
+  elif target.startswith("text:"):
+    handlers[p] = {"Text": target[5:]}
+  else:
+    handlers[p] = {"Proxy": target}
+  json.dump(config, open(path, "w"))
+else:
+  sys.stderr.write("fake tailscale: unsupported " + " ".join(a) + "\n")
+  sys.exit(1)

@@ -1,0 +1,141 @@
+# Strata Bridge
+
+Makes a model served by Strata usable with `omarchy models`: the same
+`start`, `stop`, `share`, `pair` and `status` that work for the models Omarchy installs itself, and
+the agents panel (`omarchy agent --local-model <id>`).
+
+It does this without touching Omarchy's engine (`omarchy-local-ai`, package-managed and read-only).
+For each Strata model you register, `strata-bridge` writes the three small things the engine reads:
+
+| What | Where | Why |
+| --- | --- | --- |
+| a manifest | `~/.local/state/omarchy/agent-local/models/strata-<id>.json` | the engine treats a model as installed when this exists |
+| a systemd user unit | `~/.config/systemd/user/omarchy-agent-local-model-strata-<id>.service` | `omarchy models start/stop` drive this unit |
+| a port row | `~/.local/state/omarchy/agent-local/ports.json` | the engine reads the model's port here |
+
+The unit runs `strata serve` on `127.0.0.1` only. The engine's share proxy (which `omarchy models
+share` publishes over Tailscale) forwards requests untouched, so Strata itself enforces the API key.
+
+## What is in the folder
+
+- `bin/strata-bridge` - the helper (python3, standard library only).
+- `Service.qml` - runs `strata-bridge sync` a few seconds after the shell starts.
+- `BarWidget.qml` - an optional bar indicator (counts only; click to sync).
+- `Report.js`, `i18n/en.json`, `i18n/ja.json` - helpers and strings for the QML.
+- `tests/` - the test suite (see "Tests").
+
+## Install and enable
+
+The plugin is already at `~/.config/omarchy/plugins/yu1sh.strata-bridge/`. Enable the service (and,
+if you like, the bar widget) in the shell's plugin settings. The service is optional: everything works
+from the command line.
+
+Put the helper on your PATH if you want to type it short:
+
+    ln -s ~/.config/omarchy/plugins/yu1sh.strata-bridge/bin/strata-bridge ~/.local/bin/strata-bridge
+
+Then, once, so the registration survives Omarchy updates:
+
+    strata-bridge install-hook
+
+That creates `~/.config/omarchy/hooks/post-update.d/50-strata-bridge`, a tiny script that runs
+`strata-bridge sync --quiet` after `omarchy update`. It refuses to overwrite a file it did not write.
+
+## Register models
+
+From a Strata run config (the JSON `strata serve --profile` takes):
+
+    strata-bridge add ~/.local/share/uncensored-opt/strata-uncensored.json
+
+or from a `strata launch` preset:
+
+    strata-bridge add --preset <preset-name>
+
+Options: `--id` (default `strata-<model name>`), `--name` (label in the panel), `--peak-gpu-gib` and
+`--peak-ram-gib` (what the engine's start check compares to free memory; by default a conservative
+guess that is replaced by the measured value after the first real start).
+
+Adding the same config again is a fresh start (edits are taken up). `strata-bridge list` shows what is
+registered and which launched presets could be; `strata-bridge status` says whether each model is
+complete; `strata-bridge discover on` registers launched presets automatically at every sync (off by
+default). `strata-bridge forget <id>` removes one model's unit, manifest and port row.
+
+Then use it like any other model:
+
+    omarchy models start strata-<id>
+    omarchy models share strata-<id>      # publish it over Tailscale
+    omarchy models stop strata-<id>
+
+On another machine: `omarchy models pair <this-pc>` and `omarchy agent --local-model <id>`.
+
+## How the API key is handled
+
+- The key is the engine's own: `~/.config/omarchy/agent-local/key` (created, mode 0600, by
+  strata-bridge only if the engine has not made it yet).
+- strata-bridge never prints or logs it, and never writes it into a manifest, a unit, a run config or
+  the registry.
+- The unit's `ExecStart` is `strata-bridge run <id>`, which reads the key file and hands it to
+  `strata serve` as the environment variable `STRATA_API_KEY`, then `exec`s. The key therefore exists
+  only in that process's environment.
+- The run config Strata serves is a derived copy under
+  `~/.local/state/omarchy/strata-bridge/configs/<id>.json` (mode 0600) with host `127.0.0.1`, the
+  port from `ports.json`, `model_name` set to the model id, and any `api_key`/`api_keys` removed. Your
+  source run config is never edited.
+- After every start `strata-bridge wait-ready` checks the server: 401/403 without the key, 200 with
+  it, and the model id listed in `/v1/models`. A server that does not enforce the key is refused
+  (the unit fails), so a model is never shared open. The engine repeats its own check on the first
+  start (`unchecked` manifest flag).
+
+## Uninstall
+
+    strata-bridge uninstall          # shows what it would remove
+    strata-bridge uninstall --yes    # removes it
+
+It refuses to remove a model that is running (stop it first with `omarchy models stop`). It removes: the hook
+`~/.config/omarchy/hooks/post-update.d/50-strata-bridge`; every unit
+`omarchy-agent-local-model-strata-*.service` it wrote (only files carrying its marker line); every
+manifest `strata-*.json` it wrote and the matching rows in `ports.json`; shares of those models; and
+`~/.local/state/omarchy/strata-bridge/` (registry and derived configs). It does not touch Strata's
+files, your source run configs or model files, or any non-Strata Omarchy model. Afterwards remove the
+plugin (`omarchy plugin remove yu1sh.strata-bridge`, or delete its folder) and the
+`~/.local/bin/strata-bridge` symlink if you made one.
+
+To undo only one piece: `strata-bridge remove-hook`, or `strata-bridge forget <id>`. Removing a model
+with `omarchy models remove strata-<id>` also works; it is then not re-created behind your back (add
+it again to bring it back).
+
+## Known limits
+
+- The engine does not know the model's memory use until it has been started once; until then the
+  start check uses the `--peak-*` values or a default (the smaller of 10.4 GiB and 85% of VRAM).
+- The engine can only run one big model at a time on a 12 GB GPU. Starting a Strata model while the
+  llama.cpp model is running is refused by the engine's own memory check; stop the other model first.
+- `omarchy models update`/`remove` knows nothing about Strata's files; `remove` only drops the
+  manifest and unit (Strata's model files are never deleted).
+- A pair partner sees the model by its id; Strata's own `/`, `/web/` and `/health` endpoints are not
+  authenticated by Strata, but the share proxy only forwards `/<id>/v1/*`.
+- Not verified on real hardware: starting a real Strata model through `omarchy models start` (the GPU
+  is held by llama.cpp in this setup), and `omarchy models share`/`pair` over a real Tailscale
+  network. The sandbox tests cover these paths with stand-ins.
+
+## Tests
+
+    python3 -m unittest discover -s ~/.config/omarchy/plugins/yu1sh.strata-bridge/tests -v
+
+The suite runs the real `omarchy-local-ai` and Strata's `serve --engine mock` inside a temporary HOME
+with fake `systemctl`, `podman` and `tailscale` on PATH (`tests/fakebin`). Nothing real is touched: no
+GPU, no real units, no real manifests. `node --test tests/report.test.js` covers `Report.js`.
+
+## What to propose upstream
+
+- A documented extension point in `omarchy-local-ai`: a "foreign runtime" manifest (`runtime`,
+  `exec`, `ready`) so a third-party server can be listed, started and shared without hand-writing a
+  unit and ports row.
+- `status_record` should skip (and report) a malformed manifest instead of failing for every model.
+- Let the post-start authentication check and `unchecked` be part of the documented manifest contract.
+- Do not delete `/local-ai/*` serve routes the engine did not create (this is why a separate
+  publisher cannot work today).
+
+## License
+
+[Mozilla Public License 2.0](LICENSE).

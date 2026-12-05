@@ -1,0 +1,6 @@
+#!/usr/bin/env python3
+"""A stand-in for podman: accepts everything (`secret create` reads and drops the key)."""
+import sys
+if sys.argv[1:3] == ["secret", "create"]:
+  sys.stdin.read()
+sys.exit(0)

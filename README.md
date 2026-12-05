@@ -138,4 +138,5 @@ GPU, no real units, no real manifests. `node --test tests/report.test.js` covers
 
 ## License
 
-[Mozilla Public License 2.0](LICENSE).
+[Mozilla Public License 2.0](LICENSE) (SPDX: `MPL-2.0`). The `LICENSE` file at the root applies to
+every file in this repository; the source files carry no separate header.

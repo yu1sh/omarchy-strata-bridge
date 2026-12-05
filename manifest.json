@@ -4,7 +4,7 @@
   "name": "Strata Bridge",
   "version": "1.0.0",
   "author": "yu1sh",
-  "license": "MIT",
+  "license": "MPL-2.0",
   "description": "Makes models served by Strata usable with omarchy models: start, stop, share, pair and the agents panel.",
   "kinds": ["service", "bar-widget"],
   "entryPoints": {

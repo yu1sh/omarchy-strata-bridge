@@ -1,0 +1,53 @@
+name: CI
+
+# What can run on any machine. Not here (needs an Omarchy desktop with the omarchy-local-ai engine,
+# Strata and a GPU): the engine tests, `omarchy plugin validate` and `omarchy agent look plugin`;
+# see README.md, "Tests".
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "lts/*"
+
+      # Skips the engine tests (the engine and Strata are not installed here) and says why in the log.
+      - name: Python unit tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Report.js tests
+        run: node --test tests/report.test.js
+
+      - name: i18n keys match (en/ja)
+        run: python -m unittest discover -s tests -p test_plugin.py -k catalogs_have_the_same_keys -v
+
+      - name: JSON files parse
+        run: python -m unittest discover -s tests -p test_plugin.py -k every_json_file_parses -v
+
+      - name: pyflakes
+        run: |
+          python -m pip install pyflakes
+          python -m pyflakes bin/strata-bridge tests
+
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

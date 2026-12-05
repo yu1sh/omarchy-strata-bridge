@@ -120,11 +120,40 @@ it again to bring it back).
 
 ## Tests
 
-    python3 -m unittest discover -s ~/.config/omarchy/plugins/yu1sh.strata-bridge/tests -v
+From the plugin folder:
 
-The suite runs the real `omarchy-local-ai` and Strata's `serve --engine mock` inside a temporary HOME
-with fake `systemctl`, `podman` and `tailscale` on PATH (`tests/fakebin`). Nothing real is touched: no
-GPU, no real units, no real manifests. `node --test tests/report.test.js` covers `Report.js`.
+    python3 -m unittest discover -s tests -v     # everything Python
+    node --test tests/report.test.js             # Report.js (also run once by the Python suite)
+
+Nothing real is touched. Every test works in a temporary `HOME` that is removed afterwards, with fake
+`systemctl`, `podman` and `tailscale` first on `PATH` (`tests/fakebin`): no real units, manifests, key,
+Tailscale, or GPU model. Strata is only ever run as `serve --engine mock` (no GPU, no model).
+
+| File | Needs | Covers |
+| --- | --- | --- |
+| `tests/test_bridge_unit.py` | Python | the key (made once, also across processes), unit text, manifest validation, the server check |
+| `tests/test_plugin.py` | Python (Node and `omarchy` are optional) | manifest, JSON syntax, `i18n` keys, QML strings, `Report.js` |
+| `tests/test_bridge_engine.py` | `omarchy-local-ai`, a supported GPU; Strata for `EndToEnd` and `StrataPlan` | the real engine reading what the bridge writes, start, share, pair, stop, remove |
+| `tests/report.test.js` | Node | `Report.js` |
+
+The engine tests are skipped, never failed, when what they need is missing, and the test output says
+what: `omarchy-local-ai` not on `PATH`, `strata` not in `~/.local/bin` or on `PATH`, or no supported
+GPU in `omarchy models profile` (a container, a CI runner and a sandbox have none). To see what a
+machine without them runs, set `STRATA_BRIDGE_TEST_NO_ENGINE=1` and/or `STRATA_BRIDGE_TEST_NO_STRATA=1`;
+nothing else changes. `test_manifest_validates` is skipped without `omarchy`, and `test_report_js`
+without Node.
+
+GitHub Actions (`.github/workflows/ci.yml`) runs what needs none of that: the unit tests, `Report.js`,
+the `en`/`ja` key check, the JSON syntax check, `pyflakes`, and a secrets scan (gitleaks). The engine
+tests are therefore skipped there. On an Omarchy machine run the whole suite before a release.
+
+Two checks need an Omarchy desktop and are done by hand, not in CI:
+
+    omarchy plugin validate "$PWD"               # prints nothing and exits 0 when the manifest is valid
+    omarchy agent look plugin "$PWD" --out /tmp/strata-bridge.png
+
+The second renders the bar widget on a strip of the real bar and prints QML errors, if any; open the PNG
+and check that the icon shows.
 
 ## What to propose upstream
 

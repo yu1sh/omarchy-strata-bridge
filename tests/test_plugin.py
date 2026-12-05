@@ -13,9 +13,22 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 class Plugin(unittest.TestCase):
   def test_manifest_validates(self):
     if not shutil.which("omarchy"):
-      self.skipTest("omarchy not installed")
+      self.skipTest("omarchy not found: run `omarchy plugin validate` by hand (README, Tests)")
     result = subprocess.run(["omarchy", "plugin", "validate", ROOT], capture_output=True, text=True)
     self.assertEqual(result.returncode, 0, result.stderr)
+
+  def test_every_json_file_parses(self):
+    found = []
+    for folder, names, files in os.walk(ROOT):
+      names[:] = [n for n in names if not n.startswith(".") and n != "__pycache__"]
+      found += [os.path.join(folder, n) for n in files if n.endswith(".json") and not n.startswith(".")]
+    self.assertTrue(any(path.endswith("manifest.json") for path in found))
+    for path in found:
+      with open(path) as handle:
+        try:
+          json.load(handle)
+        except ValueError as error:
+          self.fail(f"{os.path.relpath(path, ROOT)} is not valid JSON: {error}")
 
   def test_manifest_matches_folder_name(self):
     manifest = json.load(open(os.path.join(ROOT, "manifest.json")))
@@ -56,7 +69,7 @@ class Plugin(unittest.TestCase):
   def test_report_js(self):
     node = shutil.which("node")
     if not node:
-      self.skipTest("node not installed")
+      self.skipTest("node not found: run `node --test tests/report.test.js` where Node is installed")
     result = subprocess.run([node, "--test", os.path.join(ROOT, "tests", "report.test.js")], capture_output=True, text=True)
     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 

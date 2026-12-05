@@ -1,114 +1,30 @@
-"""Sandbox tests for strata-bridge.
+"""Engine integration tests for strata-bridge: they run the real omarchy-local-ai engine.
 
 Everything runs against a temporary HOME. The real engine (omarchy-local-ai) is the one under test; the
 things around it are stand-ins on PATH (tests/fakebin: systemctl, podman, tailscale), and the model
 server is Strata's own `serve` with its `--engine mock` (no GPU, no model). Nothing touches the real
 ~/.local/state/omarchy, the real systemd, Tailscale or the GPU's models.
 
-Run:  python3 -m unittest discover -s ~/.config/omarchy/plugins/<id>/tests -v
+Each class is skipped, with the reason, when what it needs is missing (see support.py). The tests that
+need only Python are in test_bridge_unit.py.
+
+Run:  python3 -m unittest discover -s tests -v
 """
 
 import contextlib
-import hashlib
-import http.server
-import importlib.machinery
-import importlib.util
 import json
 import os
-import shutil
-import socket
 import subprocess
-import tempfile
-import threading
 import time
 import unittest
-import warnings
+import urllib.error
+import urllib.request
 
-warnings.simplefilter("ignore", ResourceWarning)
-
-HERE = os.path.dirname(os.path.abspath(__file__))
-BRIDGE = os.path.join(os.path.dirname(HERE), "bin", "strata-bridge")
-FAKEBIN = os.path.join(HERE, "fakebin")
-REAL_PATH = os.environ.get("PATH", "")
-REAL_STRATA = shutil.which("strata", path=os.path.join(os.path.expanduser("~"), ".local", "bin") + os.pathsep + REAL_PATH)
-ENGINE = shutil.which("omarchy-local-ai")
-RID = "strata-qwen4-test-model"
-BIG = "strata-too-big"
-
-
-def free_port():
-  with socket.socket() as s:
-    s.bind(("127.0.0.1", 0))
-    return s.getsockname()[1]
-
-
-def digest(text):
-  return hashlib.sha256(text.encode()).hexdigest()
-
-
-def load_bridge():
-  loader = importlib.machinery.SourceFileLoader("strata_bridge_module", BRIDGE)
-  spec = importlib.util.spec_from_loader("strata_bridge_module", loader)
-  module = importlib.util.module_from_spec(spec)
-  loader.exec_module(module)
-  return module
-
-
-class Sandbox:
-  def __init__(self):
-    self.home = tempfile.mkdtemp(prefix="strata-bridge-sbx-")
-    self.sd = os.path.join(self.home, ".fake-sd")
-    self.env = {k: v for k, v in os.environ.items() if not k.startswith(("XDG_", "OMARCHY_LOCAL", "STRATA_"))}
-    self.env.update(HOME=self.home, PATH=FAKEBIN + os.pathsep + REAL_PATH, FAKE_SD=self.sd,
-                    STRATA_BRIDGE_STRATA=REAL_STRATA or "", STRATA_BRIDGE_SERVE_EXTRA="--engine mock")
-    os.makedirs(os.path.join(self.home, "src"))
-    self.source = os.path.join(self.home, "src", "model-a.json")
-    with open(self.source, "w") as f:
-      json.dump({"exe": "/nonexistent/strata", "args": ["--max-context", "65536"], "model_name": "qwen4-test-model",
-                 "host": "0.0.0.0", "port": 8080, "api_key": "LEAKED-SOURCE-KEY-0123456789", "api_keys": {"OTHER-KEY-0123456789abcdef": {"max_concurrent": 1}},
-                 "tokenizer": "/nonexistent"}, f)
-    self.big_source = os.path.join(self.home, "src", "too-big.json")
-    with open(self.big_source, "w") as f:
-      json.dump({"exe": "/nonexistent/strata", "args": ["--max-context", "8192"], "model_name": "too-big"}, f)
-    self.ports = {RID: free_port(), BIG: free_port()}
-    state = os.path.join(self.home, ".local", "state", "omarchy", "agent-local")
-    os.makedirs(state)
-    with open(os.path.join(state, "ports.json"), "w") as f:  # the real 11435 is the llama.cpp server's
-      json.dump(self.ports, f)
-    self.state = state
-
-  def run(self, argv, **kwargs):
-    kwargs.setdefault("timeout", 240)
-    return subprocess.run(argv, env=self.env, capture_output=True, text=True, **kwargs)
-
-  def bridge(self, *args, **kwargs):
-    return self.run([BRIDGE, *args], **kwargs)
-
-  def engine(self, *args, **kwargs):
-    return self.run([ENGINE, *args], **kwargs)
-
-  def status(self):
-    result = self.engine("status", "--json")
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
-
-  def key(self):
-    with open(os.path.join(self.home, ".config", "omarchy", "agent-local", "key")) as f:
-      return f.read().strip()
-
-  def path(self, *parts):
-    return os.path.join(self.home, *parts)
-
-  def close(self):
-    for rid in (RID, BIG):
-      with contextlib.suppress(Exception):
-        self.run(["systemctl", "--user", "stop", f"omarchy-agent-local-model-{rid}.service"], timeout=60)
-    shutil.rmtree(self.home, ignore_errors=True)
+from support import (BIG, RID, Sandbox, REAL_STRATA, InProcessBridge, load_bridge, needs_engine, needs_engine_and_strata,
+                      needs_strata, require_gpu, digest)
 
 
 def fetch(port, path="/v1/models", key=None, timeout=10):
-  import urllib.error
-  import urllib.request
   request = urllib.request.Request(f"http://127.0.0.1:{port}{path}")
   if key:
     request.add_header("Authorization", f"Bearer {key}")
@@ -119,12 +35,13 @@ def fetch(port, path="/v1/models", key=None, timeout=10):
     return error.code, b""
 
 
-@unittest.skipUnless(ENGINE and REAL_STRATA, "needs omarchy-local-ai and Strata installed")
+@needs_engine_and_strata
 class EndToEnd(unittest.TestCase):
   """One sandbox for the whole life of a model, in order: register, refuse, start, share, stop, remove."""
 
   @classmethod
   def setUpClass(cls):
+    require_gpu()
     cls.sbx = Sandbox()
 
   @classmethod
@@ -327,20 +244,13 @@ print(json.dumps([get({}), get({"Authorization": "Bearer wrong-wrong-wrong-wrong
     self.assertTrue(os.path.exists(s.source), "Strata's run configs are not touched")
 
 
-@unittest.skipUnless(ENGINE, "needs omarchy-local-ai")
-class WriterSafety(unittest.TestCase):
+@needs_engine
+class WriterSafety(InProcessBridge):
   """In-process: the checks that stop one broken manifest from breaking `omarchy models` for every model."""
 
   def setUp(self):
-    self.sbx = Sandbox()
-    self.saved = dict(os.environ)
-    os.environ.update(self.sbx.env)
-    self.bridge = load_bridge()
-
-  def tearDown(self):
-    os.environ.clear()
-    os.environ.update(self.saved)
-    self.sbx.close()
+    require_gpu()
+    super().setUp()
 
   def manifest(self):
     config = self.bridge.load_run_config(self.sbx.source)
@@ -382,100 +292,14 @@ class WriterSafety(unittest.TestCase):
     self.assertEqual(open(os.path.join(self.sbx.state, "models", f"{RID}.json")).read(), before)
     self.assertIn(RID, self.sbx.status()["models"])
 
-  def test_a_unit_that_is_not_ours_is_never_overwritten_or_removed(self):
-    path = self.bridge.unit_path(RID)
-    os.makedirs(os.path.dirname(path))
-    with open(path, "w") as f:
-      f.write("[Service]\nExecStart=/bin/true\n")
-    with self.assertRaises(self.bridge.BridgeError):
-      self.bridge.write_unit(RID)
-    with self.assertRaises(self.bridge.BridgeError):
-      self.bridge.remove_unit(RID)
-    self.assertIn("/bin/true", open(path).read())
-
-  def test_the_key_is_made_once_and_never_replaced(self):
-    path = self.bridge.key_path()
-    self.assertFalse(os.path.exists(path))
-    first = self.bridge.ensure_key()
-    self.assertEqual(oct(os.stat(path).st_mode & 0o777), "0o600")
-    self.assertEqual(self.bridge.ensure_key(), first)
-    results = []
-    os.unlink(path)
-    threads = [threading.Thread(target=lambda: results.append(self.bridge.ensure_key())) for _ in range(12)]
-    for t in threads:
-      t.start()
-    for t in threads:
-      t.join()
-    self.assertEqual(len(set(results)), 1, "concurrent first calls all see one key")
-    self.assertEqual(self.bridge.ensure_key(), results[0])
-    self.assertEqual([n for n in os.listdir(os.path.dirname(path)) if n.startswith(".tmp-")], [])
-
   def test_add_makes_the_key_before_any_unit_can_start(self):
     self.assertFalse(os.path.exists(self.bridge.key_path()))
     result = self.sbx.bridge("add", self.sbx.source, "--peak-gpu-gib", "0.5", "--peak-ram-gib", "1")
     self.assertEqual(result.returncode, 0, result.stderr)
     self.assertTrue(os.path.isfile(self.bridge.key_path()))
 
-  def test_unit_quoting_and_no_key(self):
-    text = self.bridge.render_unit(RID)
-    self.assertNotIn("STRATA_API_KEY", text)
-    self.assertNotIn("Environment=" + "STRATA", text)
-    self.assertIn(f"run {RID}", text)
-    self.assertEqual(self.bridge.systemd_quote('a"b%c$d'), '"a\\"b%%c$$d"')
 
-  def test_the_engines_unit_name_and_hooks_are_matched(self):
-    self.assertEqual(self.bridge.unit_name(RID), f"omarchy-agent-local-model-{RID}.service")
-    text = self.bridge.render_unit(RID)
-    self.assertIn(" hook started ", text)
-    self.assertIn(" hook stopped ", text)
-
-
-class ServerCheck(unittest.TestCase):
-  """The check every start runs: a server that does not enforce the key is refused."""
-
-  def serve(self, enforce):
-    key = "k" * 32
-
-    class Handler(http.server.BaseHTTPRequestHandler):
-      def log_message(self, *args):
-        pass
-
-      def do_GET(self):
-        if enforce and self.headers.get("Authorization") != f"Bearer {key}":
-          self.send_response(401)
-          self.send_header("Content-Length", "0")
-          self.end_headers()
-          return
-        body = json.dumps({"data": [{"id": RID}]}).encode()
-        self.send_response(200)
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    self.addCleanup(server.shutdown)
-    return server.server_port, key
-
-  def test_enforcing_server_is_ready(self):
-    bridge = load_bridge()
-    port, key = self.serve(True)
-    self.assertEqual(bridge.check_server(RID, port, key), (None, ""))
-    self.assertEqual(bridge.check_server("strata-other", port, key)[0], "fatal")
-
-  def test_open_server_is_refused(self):
-    bridge = load_bridge()
-    port, key = self.serve(False)
-    state, why = bridge.check_server(RID, port, key)
-    self.assertEqual(state, "fatal")
-    self.assertIn("doesn't enforce its key", why)
-
-  def test_nothing_listening_means_wait(self):
-    bridge = load_bridge()
-    self.assertEqual(bridge.check_server(RID, free_port(), "k" * 32)[0], "wait")
-
-
-@unittest.skipUnless(REAL_STRATA, "needs Strata installed")
+@needs_strata
 class StrataPlan(unittest.TestCase):
   def test_serve_accepts_the_derived_config_without_starting_anything(self):
     sbx = Sandbox()

@@ -19,6 +19,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from unittest import mock
 
 from support import (BIG, RID, Sandbox, REAL_STRATA, InProcessBridge, load_bridge, needs_engine, needs_engine_and_strata,
                       needs_strata, require_gpu, digest)
@@ -38,6 +39,8 @@ def fetch(port, path="/v1/models", key=None, timeout=10):
 @needs_engine_and_strata
 class EndToEnd(unittest.TestCase):
   """One sandbox for the whole life of a model, in order: register, refuse, start, share, stop, remove."""
+
+  sbx: Sandbox
 
   @classmethod
   def setUpClass(cls):
@@ -239,7 +242,7 @@ print(json.dumps([get({}), get({"Authorization": "Bearer wrong-wrong-wrong-wrong
     self.assertEqual(json.load(open(os.path.join(s.state, "ports.json"))), {})
     self.assertEqual([n for n in os.listdir(s.path(".config", "systemd", "user")) if n.startswith("omarchy-agent-local-model-")], [])
     self.assertFalse(os.path.exists(s.path(".config", "omarchy", "hooks", "post-update.d", "50-strata-bridge")))
-    self.assertFalse(os.path.exists(s.path(".local", "state", "omarchy", "strata-bridge")))
+    self.assertFalse(os.path.exists(s.path(".local", "state", "omarchy", "strata-bridge", "registry.json")))
     self.assertEqual(s.status()["models"], {})
     self.assertTrue(os.path.exists(s.source), "Strata's run configs are not touched")
 
@@ -302,11 +305,12 @@ class WriterSafety(InProcessBridge):
 @needs_strata
 class StrataPlan(unittest.TestCase):
   def test_serve_accepts_the_derived_config_without_starting_anything(self):
+    assert REAL_STRATA is not None
     sbx = Sandbox()
     self.addCleanup(sbx.close)
-    saved = dict(os.environ)
-    os.environ.update(sbx.env)
-    self.addCleanup(lambda: (os.environ.clear(), os.environ.update(saved)))
+    env = mock.patch.dict(os.environ, sbx.env)
+    env.start()
+    self.addCleanup(env.stop)
     bridge = load_bridge()
     path = bridge.derive_config(RID, {"source": sbx.source}, 18555)
     result = subprocess.run([REAL_STRATA, "serve", "--plan", "--json", "--profile", path, "--host", "127.0.0.1", "--port", "18555", "--engine", "mock"],

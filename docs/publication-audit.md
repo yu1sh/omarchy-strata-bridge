@@ -1,0 +1,85 @@
+# Publication audit
+
+Issue #2. Reviewed the worktree and all six commits reachable from the local refs
+at `ba1c9b8`. Publication still needs a decision on historical identities and a
+smoke test on a supported Omarchy desktop.
+
+## History and provenance
+
+- Gitleaks 8.30.0 found no credential matches in the worktree or full reachable
+  history. A separate scan of all distinct historical blob/path pairs, current
+  files and commit headers/messages checked credential forms, email, host and
+  tailnet names, user paths and IP literals. Network and key-like hits in files
+  were loopback, wildcard binds or synthetic fixtures. Python slice syntax
+  also matched the IPv6 pattern. The historical README retains a
+  machine-specific example path relative to home.
+- Commit metadata contains author and co-author identities, with email fields
+  outside GitHub's noreply domain. Confirm that these identities may be
+  published or handle them in the release history. This audit kept the history
+  intact and records no matched values. The scan covers locally reachable
+  history and the current worktree.
+- The bridge was designed against the engine's manifest, unit, state and CLI
+  contract. The previous atomic writer shared a short implementation sequence
+  with the installed MIT-licensed engine. The current writer uses a different
+  implementation. A comparison of six consecutive nonblank, non-comment lines
+  found no matches in the reviewed bridge sources and main tests against the
+  installed engine, 203 installed Omarchy QML/JS files or Strata's CLI entry and
+  server files. Shorter idioms, interface strings and historical overlap remain
+  visible. The comparison covers those sources only. Confirm provenance and
+  notice requirements for the exact original upstream revisions before
+  publishing history. [Engine contract](https://github.com/omacom/omarchy-local-ai/blob/master/docs/engine.md),
+  [engine license](https://github.com/omacom/omarchy-local-ai/blob/master/LICENSE),
+  [Strata CLI](https://github.com/Niko1221/Strata/blob/main/docs/TERMINAL.md).
+
+## Environment and structure
+
+| Area | Assumption or override |
+| --- | --- |
+| Host | Linux user systemd, Python 3.9+, Omarchy shell/Quickshell modules, and an engine-supported GPU. State and config paths follow the engine's home-relative layout, including systemd, Quadlet and the post-update hook. The bridge uses that layout even with XDG overrides. |
+| Engine and Strata | `STRATA_BRIDGE_ENGINE` and `STRATA_BRIDGE_STRATA` override executable lookup. Defaults use `PATH`, with the packaged engine fallback in `/usr/bin` and Strata searched in `~/.local/bin` first. The generated hook and unit embed the helper's resolved path. Integration tests use the packaged Python engine import location, fake systemd, Podman and Tailscale, and `STRATA_BRIDGE_SERVE_EXTRA` for the mock engine flag. |
+| Models | A supplied run config or a slugged, previously launched preset in `~/.local/state/strata/launch` selects the model and engine. ID, display name and memory estimates have CLI overrides. Defaults include a 32,768-token context fallback and admission estimates derived from the selected GPU and total system RAM. Test model names and profile data are fixtures. |
+| Network | The bridge binds to IPv4 loopback and takes the port from the engine. Sharing and pairing are engine operations. The proxy port asserted in tests belongs to the engine contract. |
+
+Keep the single executable for now. Its path, manifest, unit, discovery, runner
+and CLI sections are reviewable in place. Splitting modules would change
+deployment and add diff churn without improving the fixes in this audit.
+
+## File operations and recovery
+
+- Registry, derived profile, manifest, unit and hook replacements use
+  same-directory temporary files and atomic rename. The shared key uses
+  exclusive publication and mode 0600. Owned manifests, units and hooks are
+  checked before mutation. Corrupt registries stop writes. Uninstall retains
+  the lock inode and removes named artifacts, preserving unrelated state.
+- Engine rejection restores the previous manifest and removes a newly
+  allocated model port row while preserving unrelated rows. A failed
+  `daemon-reload` restores the previous unit file. A failed unshare stops
+  removal. The engine owns share persistence and route publication.
+- Locks serialize bridge registry mutations and coordinate manifest changes
+  with engine lifecycle commands. Operations across files remain incremental.
+  A failed sync can leave a valid manifest awaiting a unit, and interrupted
+  uninstall can leave unprocessed registrations. The upstream port allocator
+  can also write outside the lifecycle lock, so concurrent upstream status
+  writers can race with a port update. Power-loss durability, restore of the
+  live manager after a failed reload, races with direct systemd commands, and
+  handling of a failed final engine status refresh remain unverified or
+  incomplete.
+- Readiness probes connect directly to loopback. The bridge removes the
+  top-level Strata key fields from the derived profile and passes the engine
+  key in the server environment. The source profile is trusted and other
+  settings are copied through. Live Strata key precedence and the published
+  Tailscale route still need verification.
+
+## Verification
+
+- Python unittest ran 45 cases with 26 passing and 19 skipped. The Omarchy
+  manifest validator ran. Strata was absent and the engine reported no supported
+  GPU, so live engine/Strata tests were skipped. Some existing tests emit
+  `ResourceWarning` for unclosed handles.
+- Node passed all three Report.js tests and syntax checks. Pyflakes, mypy with
+  `--check-untyped-defs`, Python syntax checks, Qt `qmllint` with the installed
+  Omarchy imports, ShellCheck and `bash -n` for the generated hook, and static
+  systemd unit verification passed. Omarchy 4.6.0 and omarchy-local-ai 0.22.0
+  were available for this review.
+- Desktop widget rendering, real systemd start/stop, model readiness on GPU,
+  and share/pair plus cleanup on a real Tailscale network remain unverified.

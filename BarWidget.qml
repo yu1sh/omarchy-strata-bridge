@@ -1,14 +1,13 @@
 import QtQuick
 import Quickshell.Io
-import qs.Commons
 import qs.Commons as Commons
-import qs.Ui
+import qs.Ui as Ui
 import "Report.js" as Report
 
 // A bar indicator for the Strata models registered as Omarchy local models. It shows the counts
 // strata-bridge reports (never model names or paths, which are other programs' text); clicking asks
 // for a sync; a problem turns it urgent. Nothing runs until the bar loads it or it is clicked.
-BarWidget {
+Ui.BarWidget {
   id: root
   moduleName: "yu1sh.strata-bridge"
   implicitWidth: button.implicitWidth
@@ -47,7 +46,7 @@ BarWidget {
     onExited: root.refresh()
   }
 
-  WidgetButton {
+  Ui.WidgetButton {
     id: button
     anchors.fill: parent
     bar: root.bar

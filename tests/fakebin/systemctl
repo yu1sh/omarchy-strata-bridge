@@ -46,7 +46,7 @@ def refresh(unit):
 
 
 def parse(unit):
-  lines = {"ExecStart": [], "ExecStartPost": [], "ExecStopPost": [], "Environment": []}
+  lines: dict[str, list[str]] = {"ExecStart": [], "ExecStartPost": [], "ExecStopPost": [], "Environment": []}
   path = os.path.join(UNITS, unit)
   if not os.path.exists(path):
     return None

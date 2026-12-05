@@ -31,7 +31,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
-from typing import TypedDict
+from typing import List, TypedDict
 
 VERSION = "1.0.0"
 PREFIX = "strata-"
@@ -50,11 +50,11 @@ class BridgeError(Exception):
 
 class SyncReport(TypedDict):
   ok: bool
-  changed: list[str]
-  warnings: list[str]
-  errors: list[str]
-  notes: list[str]
-  models: list[str]
+  changed: List[str]
+  warnings: List[str]
+  errors: List[str]
+  notes: List[str]
+  models: List[str]
 
 
 # ------------------------------------------------------------------ paths
@@ -217,8 +217,25 @@ def run_engine(*args, timeout=120):
     raise BridgeError(f"omarchy-local-ai {args[0]} didn't answer in {timeout}s")
 
 
+def read_allocatable_ports():
+  path = ports_path()
+  try:
+    with open(path, encoding="utf-8") as handle:
+      ports = json.load(handle)
+    # The engine converts every matching row in one comprehension. A single bad value loses the table.
+    for rid, port in ports.items():
+      if ID_RE.match(rid[:-1] if rid.endswith("\n") else rid):
+        int(port)
+  except FileNotFoundError:
+    return {}
+  except (OSError, AttributeError, TypeError, ValueError, OverflowError):
+    raise BridgeError(f"{path} cannot be read safely by omarchy-local-ai; repair it before retrying") from None
+  return ports
+
+
 def engine_status():
   """The engine's own reading of every model, or an error: the check that a manifest is one it can use."""
+  read_allocatable_ports()
   result = run_engine("status", "--json", timeout=180)
   if result.returncode != 0:
     last = (result.stderr.strip().splitlines() or ["no output"])[-1][:200]
@@ -303,6 +320,10 @@ def ensure_key():
 
 # ------------------------------------------------------------------ the registry
 
+def legacy_id(rid):
+  return rid.startswith(PREFIX) and rid.endswith("\n") and ID_RE.match(rid[:-1]) is not None
+
+
 def load_registry():
   path = registry_path()
   try:
@@ -314,7 +335,7 @@ def load_registry():
     raise BridgeError(f"{path} isn't readable JSON; leaving it") from None
   models = registry.get("models") if isinstance(registry, dict) else None
   if not isinstance(models, dict) or any(
-      not rid.startswith(PREFIX) or not ID_RE.match(rid) or
+      not rid.startswith(PREFIX) or not (ID_RE.match(rid) or legacy_id(rid)) or
       not isinstance(entry, dict) or not isinstance(entry.get("source"), str)
       for rid, entry in models.items()):
     raise BridgeError(f"{path} isn't a strata-bridge registry; leaving it")
@@ -510,8 +531,9 @@ def install_manifest(rid, manifest):
   with engine_lock():
     path = manifest_path(rid)
     before = read_owned(path, owns_manifest)
+    port_file = ports_path()
     engine_status()
-    ports_before = read_json(ports_path(), {})
+    ports_before = read_allocatable_ports()
     write_atomic(path, json.dumps(manifest, indent=2) + "\n")
     try:
       status = engine_status()
@@ -523,10 +545,12 @@ def install_manifest(rid, manifest):
         os.unlink(path)
       else:
         write_atomic(path, before)
-      ports = read_json(ports_path(), {})
-      if isinstance(ports, dict) and isinstance(ports_before, dict) and rid not in ports_before and rid in ports:
-        del ports[rid]
-        write_atomic(ports_path(), json.dumps(ports, indent=2, sort_keys=True) + "\n")
+      if rid not in ports_before:
+        with contextlib.suppress(BridgeError):
+          ports = read_allocatable_ports()
+          if rid in ports:
+            del ports[rid]
+            write_atomic(port_file, json.dumps(ports, indent=2, sort_keys=True) + "\n")
       raise
   return status["models"][rid]
 
@@ -580,10 +604,14 @@ def read_unit(rid):
 
 
 def write_unit(rid):
-  """Returns True when the unit changed."""
+  """Returns True when the file or manager needed an update."""
   text = render_unit(rid)
   current = read_unit(rid)
   if current == text:
+    props = unit_properties(rid, "LoadState", "NeedDaemonReload")
+    if props.get("NeedDaemonReload") == "yes" or props.get("LoadState") == "not-found":
+      reload_units()
+      return True
     return False
   path = unit_path(rid)
   write_atomic(path, text)
@@ -594,6 +622,8 @@ def write_unit(rid):
       os.unlink(path)
     else:
       write_atomic(path, current)
+    with contextlib.suppress(BridgeError, OSError):
+      reload_units()
     raise
   return True
 
@@ -608,6 +638,8 @@ def remove_unit(rid):
     reload_units()
   except (BridgeError, OSError):
     write_atomic(path, current)
+    with contextlib.suppress(BridgeError, OSError):
+      reload_units()
     raise
   return True
 
@@ -617,9 +649,13 @@ def reload_units():
     raise BridgeError("systemctl --user daemon-reload failed")
 
 
+def unit_properties(rid, *names):
+  result = systemctl("show", unit_name(rid), *(f"--property={name}" for name in names))
+  return dict(line.partition("=")[::2] for line in result.stdout.splitlines())
+
+
 def unit_state(rid):
-  result = systemctl("show", unit_name(rid), "--property=ActiveState", "--property=LoadState")
-  props = dict(line.partition("=")[::2] for line in result.stdout.splitlines())
+  props = unit_properties(rid, "ActiveState", "LoadState")
   return props.get("ActiveState", "unknown"), props.get("LoadState", "")
 
 
@@ -688,7 +724,7 @@ def sync_one(rid, entry, profile, report, dry_run=False):
     return
   try:
     if write_unit(rid):
-      report["changed"].append(f"{rid}: unit written")
+      report["changed"].append(f"{rid}: unit synchronized")
   except (BridgeError, OSError) as error:
     report["errors"].append(f"{rid}: {error}")
 
@@ -714,10 +750,13 @@ def sync(dry_run=False):
             report["notes"].append(f"{rid}: found Strata preset {found['preset']}")
       except BridgeError as error:
         report["warnings"].append(str(error))
-    if registry["models"]:
+    models = {rid: entry for rid, entry in registry["models"].items() if ID_RE.match(rid)}
+    for rid in sorted(registry["models"].keys() - models.keys()):
+      report["warnings"].append(f"{rid!r}: legacy id skipped; forget the exact id and register it again")
+    if models:
       profile = machine_profile()
-      for rid in sorted(registry["models"]):
-        sync_one(rid, registry["models"][rid], profile, report, dry_run)
+      for rid in sorted(models):
+        sync_one(rid, models[rid], profile, report, dry_run)
         report["models"].append(rid)
     if not dry_run:
       save_registry(registry)
@@ -758,6 +797,8 @@ def cmd_add(args):
     previous = registry["models"].get(rid)
     if previous and previous["source"] != entry["source"]:
       raise BridgeError(f"{rid} already stands for {previous['source']}; choose another with --id")
+    if previous and previous.get("unshare_pending"):
+      entry["unshare_pending"] = True
     # Adding again is a fresh start: a model removed with omarchy models comes back, edits are taken up.
     registry["models"][rid] = entry
     save_registry(registry)
@@ -824,19 +865,26 @@ def shared_ids():
   return [r for r in recipes if isinstance(r, str)]
 
 
-def forget_model(rid):
+def forget_model(rid, registry):
   """Take one model out of the engine: unshare, unit, manifest, port row. Refuses while it runs."""
   with engine_lock():
     path = manifest_path(rid)
     manifest = read_owned(path, owns_manifest)
     read_unit(rid)
-    state, _ = unit_state(rid)
-    if state not in ("inactive", "failed"):
+    # A raw newline cannot be part of a loaded systemd unit name.
+    if not legacy_id(rid) and unit_state(rid)[0] not in ("inactive", "failed"):
       raise BridgeError(f"{rid} is running or its state is unknown; check `omarchy models status`")
-    if rid in shared_ids():
+    entry = registry["models"][rid]
+    if entry.get("unshare_pending") or rid in shared_ids():
+      if not entry.get("unshare_pending"):
+        # The engine saves the share list before it updates Tailscale.
+        entry["unshare_pending"] = True
+        save_registry(registry)
       result = run_engine("share", rid, "--off", timeout=60)
       if result.returncode != 0 or rid in shared_ids():
-        raise BridgeError(f"{rid} could not be unshared; retry `omarchy models share {rid} --off`")
+        raise BridgeError(f"{rid!r} could not be unshared; retry this command")
+      del entry["unshare_pending"]
+      save_registry(registry)
     remove_unit(rid)
     if manifest is not None:
       os.unlink(path)
@@ -862,7 +910,7 @@ def cmd_forget(args):
     registry = load_registry()
     if rid not in registry["models"]:
       raise BridgeError(f"{rid} isn't registered with strata-bridge")
-    forget_model(rid)
+    forget_model(rid, registry)
     del registry["models"][rid]
     save_registry(registry)
   run_engine("status", "--write", timeout=120)
@@ -920,7 +968,7 @@ def cmd_uninstall(args):
     rids = sorted(registry["models"])
     read_hook()
     for rid in rids:
-      forget_model(rid)
+      forget_model(rid, registry)
       del registry["models"][rid]
       save_registry(registry)
     remove_hook()
@@ -939,10 +987,12 @@ def cmd_status(args):
   for rid, entry in sorted(registry["models"].items()):
     rows.append({"id": rid, "source": entry["source"], "removed": bool(entry.get("removed")),
                  "manifest": os.path.isfile(manifest_path(rid)), "unit_file": os.path.isfile(unit_path(rid)),
-                 "unit": unit_state(rid)[0], "port": port_of(rid), "shared": rid in shared_ids(),
+                 "unit": "unknown" if legacy_id(rid) else unit_state(rid)[0], "port": port_of(rid), "shared": rid in shared_ids(),
                  "source_exists": os.path.isfile(entry["source"])})
   problems = []
   for row in rows:
+    if legacy_id(row["id"]):
+      problems.append(f"{row['id']!r}: legacy id; forget the exact id and register it again")
     if not row["removed"] and not (row["manifest"] and row["unit_file"] and row["port"]):
       problems.append(f"{row['id']}: incomplete; run strata-bridge sync")
     if not row["source_exists"]:
@@ -1136,7 +1186,8 @@ def build_parser():
 
 def main(argv=None):
   args = build_parser().parse_args(argv)
-  if getattr(args, "rid", None) and not (ID_RE.match(args.rid) and args.rid.startswith(PREFIX)):
+  rid = getattr(args, "rid", None)
+  if rid is not None and not (rid.startswith(PREFIX) and ID_RE.match(rid) or args.command == "forget" and legacy_id(rid)):
     print(f"Error: a Strata model id looks like {PREFIX}<name>", file=sys.stderr)
     return 2
   try:

@@ -21,6 +21,7 @@ import subprocess
 import tempfile
 import unittest
 import warnings
+from typing import List
 
 warnings.simplefilter("ignore", ResourceWarning)
 
@@ -123,7 +124,7 @@ needs_engine = _needs(engine=True)
 needs_strata = _needs(strata=True)
 needs_engine_and_strata = _needs(engine=True, strata=True)
 
-_gpu: list[bool] = []
+_gpu: List[bool] = []
 
 
 def require_gpu():

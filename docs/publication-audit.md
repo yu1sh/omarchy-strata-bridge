@@ -35,7 +35,7 @@ smoke test on a supported Omarchy desktop.
 
 | Area | Assumption or override |
 | --- | --- |
-| Host | Linux user systemd, Python 3.9+, Omarchy shell/Quickshell modules, and an engine-supported GPU. State and config paths follow the engine's home-relative layout, including systemd, Quadlet and the post-update hook. The bridge uses that layout even with XDG overrides. |
+| Host | Linux user systemd, Python 3.8+ for the bridge CLI, Omarchy shell/Quickshell modules, and an engine-supported GPU. State and config paths follow the engine's home-relative layout, including systemd, Quadlet and the post-update hook. The bridge uses that layout even with XDG overrides. |
 | Engine and Strata | `STRATA_BRIDGE_ENGINE` and `STRATA_BRIDGE_STRATA` override executable lookup. Defaults use `PATH`, with the packaged engine fallback in `/usr/bin` and Strata searched in `~/.local/bin` first. The generated hook and unit embed the helper's resolved path. Integration tests use the packaged Python engine import location, fake systemd, Podman and Tailscale, and `STRATA_BRIDGE_SERVE_EXTRA` for the mock engine flag. |
 | Models | A supplied run config or a slugged, previously launched preset in `~/.local/state/strata/launch` selects the model and engine. ID, display name and memory estimates have CLI overrides. Defaults include a 32,768-token context fallback and admission estimates derived from the selected GPU and total system RAM. Test model names and profile data are fixtures. |
 | Network | The bridge binds to IPv4 loopback and takes the port from the engine. Sharing and pairing are engine operations. The proxy port asserted in tests belongs to the engine contract. |
@@ -51,17 +51,29 @@ deployment and add diff churn without improving the fixes in this audit.
   exclusive publication and mode 0600. Owned manifests, units and hooks are
   checked before mutation. Corrupt registries stop writes. Uninstall retains
   the lock inode and removes named artifacts, preserving unrelated state.
-- Engine rejection restores the previous manifest and removes a newly
-  allocated model port row while preserving unrelated rows. A failed
-  `daemon-reload` restores the previous unit file. A failed unshare stops
-  removal. The engine owns share persistence and route publication.
+- The bridge validates the port table before invoking the engine's `status --json`.
+  It stops on malformed input, including invalid UTF-8, without rewriting the
+  table. After engine rejection, rollback restores the previous manifest and
+  removes only the newly allocated model row from a valid port table.
+- On a failed `daemon-reload`, the bridge restores the previous unit file and
+  attempts another reload. Sync retries when systemd reports a stale or missing
+  unit definition, even if the file matches.
+- Before invoking the engine to unshare a model, cleanup records a pending
+  unshare in the registry. A retry repeats unshare even if the engine already
+  dropped the ID from its local list. Cleanup clears and saves the pending
+  record after successful unsharing and before removing local files, so
+  retries of local cleanup can proceed offline.
+- A legacy ID ending in one newline remains visible in the registry. Sync
+  skips that entry and continues with valid IDs. Forget accepts the exact
+  stored legacy ID for cleanup, and uninstall also processes it. New IDs stay
+  strict.
 - Locks serialize bridge registry mutations and coordinate manifest changes
   with engine lifecycle commands. Operations across files remain incremental.
   A failed sync can leave a valid manifest awaiting a unit, and interrupted
   uninstall can leave unprocessed registrations. The upstream port allocator
   can also write outside the lifecycle lock, so concurrent upstream status
-  writers can race with a port update. Power-loss durability, restore of the
-  live manager after a failed reload, races with direct systemd commands, and
+  writers can race with a port update. Power-loss durability, recovery with a
+  live systemd manager, races with direct systemd commands, and
   handling of a failed final engine status refresh remain unverified or
   incomplete.
 - Readiness probes connect directly to loopback. The bridge removes the
@@ -72,7 +84,8 @@ deployment and add diff churn without improving the fixes in this audit.
 
 ## Verification
 
-- Python unittest ran 45 cases with 26 passing and 19 skipped. The Omarchy
+- Python unittest ran 51 cases on both Python 3.8.20 and 3.15.2, with 32
+  passing and 19 skipped on each. The CLI help ran on Python 3.8.20. The Omarchy
   manifest validator ran. Strata was absent and the engine reported no supported
   GPU, so live engine/Strata tests were skipped. Some existing tests emit
   `ResourceWarning` for unclosed handles.

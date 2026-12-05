@@ -79,6 +79,21 @@ class ManifestGuard(InProcessBridge):
     self.assertEqual(path.read_text(), before)
     self.assertEqual(json.loads(ports.read_text()), {"other-model": 19001})
 
+  def test_invalid_ports_block_engine_status_without_changing_the_table(self):
+    bridge = self.bridge
+    manifest = Path(bridge.manifest_path(RID))
+    ports = Path(bridge.ports_path())
+    for original in (b'{"other-model": 19000, "broken-model": "invalid"}\n',
+                     b'{"other-model": 19000, "broken-model": "\xff"}\n'):
+      with self.subTest(original=original):
+        ports.write_bytes(original)
+        with mock.patch.object(bridge, "run_engine") as engine:
+          with self.assertRaisesRegex(bridge.BridgeError, "ports.json"):
+            bridge.install_manifest(RID, self.manifest())
+          engine.assert_not_called()
+        self.assertFalse(manifest.exists())
+        self.assertEqual(ports.read_bytes(), original)
+
 
 class KeyAndUnit(InProcessBridge):
   def test_a_unit_that_is_not_ours_is_never_overwritten_or_removed(self):
@@ -103,6 +118,41 @@ class KeyAndUnit(InProcessBridge):
       with self.assertRaises(bridge.BridgeError):
         bridge.remove_unit(RID)
       self.assertEqual(path.read_text(), bridge.render_unit(RID))
+
+  def test_deletion_reload_failure_reloads_the_restored_unit(self):
+    bridge = self.bridge
+    bridge.write_unit(RID)
+    path = Path(bridge.unit_path(RID))
+    reload_saw_file = []
+
+    def reload():
+      reload_saw_file.append(path.exists())
+      if not reload_saw_file[-1]:
+        raise bridge.BridgeError("lost reply after reload")
+
+    with mock.patch.object(bridge, "reload_units", side_effect=reload):
+      with self.assertRaisesRegex(bridge.BridgeError, "lost reply"):
+        bridge.remove_unit(RID)
+    self.assertEqual(reload_saw_file, [False, True])
+    self.assertEqual(path.read_text(), bridge.render_unit(RID))
+
+  def test_matching_file_reloads_a_stale_or_missing_definition(self):
+    bridge = self.bridge
+    bridge.write_unit(RID)
+    for load_state, need_reload, expected in (
+        ("loaded", "no", False), ("loaded", "yes", True), ("not-found", "no", True)):
+      with self.subTest(load_state=load_state, need_reload=need_reload):
+        def systemctl(command, *args):
+          if command == "show":
+            self.assertIn("--property=LoadState", args)
+            self.assertIn("--property=NeedDaemonReload", args)
+            return subprocess.CompletedProcess([], 0, f"LoadState={load_state}\nNeedDaemonReload={need_reload}\n")
+          return subprocess.CompletedProcess([], 0)
+
+        with mock.patch.object(bridge, "systemctl", side_effect=systemctl) as ctl:
+          self.assertEqual(bridge.write_unit(RID), expected)
+          self.assertEqual([call.args[0] for call in ctl.call_args_list],
+                           ["show", "daemon-reload"] if expected else ["show"])
 
   def test_the_key_is_made_once_and_never_replaced(self):
     path = self.bridge.key_path()
@@ -187,6 +237,97 @@ class Cleanup(InProcessBridge):
       self.assertEqual(bridge.main(["forget", RID]), 1)
     self.assertEqual(shares.read_text(), before)
     self.assertTrue(Path(bridge.unit_path(RID)).exists())
+
+  def test_cleanup_retries_unshare_after_the_engine_has_removed_the_share_id(self):
+    bridge = self.bridge
+    shares = Path(bridge.shares_path())
+    shares.parent.mkdir(parents=True)
+    for command in (["forget", RID], ["uninstall", "--yes"]):
+      with self.subTest(command=command):
+        self.register()
+        self.assertTrue(bridge.write_unit(RID))
+        unit = Path(bridge.unit_path(RID))
+        shares.write_text(json.dumps({"recipes": [RID, "other"]}))
+        attempts = []
+
+        def engine(*args, timeout):
+          if args == ("share", RID, "--off"):
+            self.assertTrue(bridge.load_registry()["models"][RID]["unshare_pending"])
+            attempts.append(args)
+            shares.write_text(json.dumps({"recipes": ["other"]}))
+            if len(attempts) == 1:
+              return subprocess.CompletedProcess([], 1)
+            if len(attempts) == 2:
+              raise subprocess.TimeoutExpired(["omarchy-local-ai", *args], timeout)
+          return subprocess.CompletedProcess([], 0)
+
+        with mock.patch.object(bridge, "run_engine", side_effect=engine):
+          for _ in range(2):
+            self.assertEqual(bridge.main(command), 1)
+            self.assertTrue(unit.exists())
+            self.assertNotIn(RID, bridge.shared_ids())
+          self.assertEqual(bridge.main(command), 0)
+        self.assertEqual(len(attempts), 3)
+        self.assertFalse(unit.exists())
+        self.assertNotIn(RID, bridge.load_registry()["models"])
+
+  def test_cleanup_after_successful_unshare_can_retry_offline(self):
+    bridge = self.bridge
+    shares = Path(bridge.shares_path())
+    shares.parent.mkdir(parents=True)
+    for command in (["forget", RID], ["uninstall", "--yes"]):
+      with self.subTest(command=command):
+        self.register()
+        bridge.write_unit(RID)
+        unit = Path(bridge.unit_path(RID))
+        shares.write_text(json.dumps({"recipes": [RID]}))
+        offline = False
+
+        def engine(*args, timeout):
+          if args == ("share", RID, "--off"):
+            if offline:
+              return subprocess.CompletedProcess([], 1)
+            shares.write_text('{"recipes": []}')
+          return subprocess.CompletedProcess([], 0)
+
+        with mock.patch.object(bridge, "run_engine", side_effect=engine) as run_engine:
+          with mock.patch.object(bridge, "reload_units", side_effect=[bridge.BridgeError("reload failed"), None]):
+            self.assertEqual(bridge.main(command), 1)
+          self.assertTrue(unit.exists())
+          self.assertNotIn("unshare_pending", bridge.load_registry()["models"][RID])
+          offline = True
+          self.assertEqual(bridge.main(command), 0)
+          self.assertEqual([call.args for call in run_engine.call_args_list],
+                           [("share", RID, "--off"), ("status", "--write")])
+        self.assertFalse(unit.exists())
+        self.assertNotIn(RID, bridge.load_registry()["models"])
+
+  def test_legacy_newline_id_does_not_block_other_models_and_can_be_forgotten(self):
+    bridge = self.bridge
+    old = RID + "\n"
+    entry = {"source": self.sbx.source}
+    bridge.save_registry({"models": {RID: entry, old: entry}})
+    bridge.write_unit(RID)
+    manifest = Path(bridge.manifest_path(old))
+    manifest.parent.mkdir()
+    manifest.write_text('{"strata_bridge": {}}')
+    with mock.patch("sys.stdout", new_callable=io.StringIO) as output:
+      self.assertEqual(bridge.main(["status", "--json"]), 0)
+    self.assertEqual({row["id"] for row in json.loads(output.getvalue())["models"]}, {RID, old})
+    with mock.patch.object(bridge, "machine_profile", return_value=PROFILE), mock.patch.object(bridge, "sync_one") as sync_one:
+      report = bridge.sync(dry_run=True)
+    self.assertTrue(report["ok"])
+    self.assertEqual([call.args[0] for call in sync_one.call_args_list], [RID])
+    self.assertEqual(len(report["warnings"]), 1)
+    self.assertEqual(bridge.main(["add", self.sbx.source, "--id", old]), 1)
+    self.assertEqual(bridge.main(["run", old]), 2)
+    with mock.patch.object(bridge, "run_engine") as engine:
+      self.assertEqual(bridge.main(["forget", old]), 0)
+      self.assertFalse(manifest.exists())
+      self.assertTrue(Path(bridge.unit_path(RID)).exists())
+      self.assertIn(RID, bridge.load_registry()["models"])
+      self.assertEqual(bridge.main(["forget", RID]), 0)
+      self.assertTrue(all(call.args == ("status", "--write") for call in engine.call_args_list))
 
   def test_hook_mention_is_not_ownership(self):
     path = Path(self.bridge.hook_path())

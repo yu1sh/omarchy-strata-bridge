@@ -4,6 +4,7 @@
   "tooltip.running": { "one": "%1 running", "other": "%1 running" },
   "tooltip.problems": { "one": "%1 problem", "other": "%1 problems" },
   "strata.missing": "Strata is not installed. Install it from the Strata website.",
+  "engine.missing": "The packaged Omarchy AI engine is not installed. Install omarchy-local-ai.",
   "engine.checkFailed": "Could not verify Omarchy AI engine compatibility. Run strata-bridge sync for details.",
   "notify.strataMissing.title": "Strata setup",
   "notify.synced.title": "Strata models",

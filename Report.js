@@ -9,6 +9,13 @@ function safeText(text, limit) {
   return s.length > max ? s.slice(0, max - 1) + "…" : s
 }
 
+function notificationText(text, limit) {
+  var max = limit || 160
+  var sanitized = safeText(text, max)
+  // The notification CLI also parses options in the description slot.
+  return sanitized.charAt(0) === "-" ? " " + safeText(sanitized, max - 1) : sanitized
+}
+
 function count(value) {
   return Array.isArray(value) ? value.length : 0
 }
@@ -39,9 +46,10 @@ function parseStatus(text) {
     }
     var problems = Array.isArray(status.problems) ? status.problems.length : 0
     var strataMissing = status.strata === false
-    if (status.engine === false || (strataMissing && status.models.length > 0)) problems++
+    var engineMissing = status.engine === false
+    if (engineMissing || (strataMissing && status.models.length > 0)) problems++
     return { total: status.models.length, running: running, problems: problems, strataMissing: strataMissing,
-      engineCheckFailed: status.engine_check_failed === true }
+      engineMissing: engineMissing, engineCheckFailed: status.engine_check_failed === true }
   } catch (e) {
     return null
   }

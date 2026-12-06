@@ -1,7 +1,6 @@
 .pragma library
 
-// What strata-bridge prints is data, not markup: text that reaches a notification or a tooltip is
-// stripped of control characters and of the characters that could start markup, and shortened.
+// Strip control characters and markup delimiters before sizing notification text and model names.
 function safeText(text, limit) {
   var s = String(text === undefined || text === null ? "" : text)
   s = s.replace(/[\u0000-\u001f\u007f<>&]/g, " ").replace(/\s+/g, " ").trim()
@@ -82,7 +81,10 @@ function parseDashboard(text) {
     var model = status.models[i]
     if (!model || typeof model.id !== "string") return null
     // Redact token-shaped text before cleanup or truncation can split it.
-    var name = safeText(model.id.replace(/sk-[\w-]+|[A-Za-z0-9_-]{43,}/gi, ""), 100)
+    var name = model.id
+    if (name.length > 60 || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name))
+      name = name.replace(/[A-Za-z0-9_-]{43,}/g, "")
+    name = safeText(name.replace(/(^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{16,}/gi, "$1"), 100)
     var port = Number.isInteger(model.port) && model.port >= 1024 && model.port <= 65535 ? model.port : null
     var state = model.removed === true ? "removed" : units.indexOf(model.unit) >= 0 ? model.unit : "unknown"
     var problems = []

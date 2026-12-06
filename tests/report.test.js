@@ -114,6 +114,27 @@ test("parseDashboard cleans display names and validates the endpoint port", () =
   assert.strictEqual(row.shared, false)
 })
 
+test("parseDashboard preserves model slugs that resemble credentials", () => {
+  const ids = [
+    "strata-qwen3-coder-30b-a3b-instruct-q4-k-m-gguf",
+    "strata-flask-7b",
+    "strata-disk-cache",
+    "strata-disk-" + "x".repeat(20),
+    "strata-sk-" + "x".repeat(15),
+    "strata-" + "x".repeat(53)
+  ]
+  const dashboard = Report.parseDashboard(JSON.stringify({ models: ids.map(id => ({ id })) }))
+  assert.deepStrictEqual(dashboard.rows.map(row => row.name), ids)
+})
+
+test("parseDashboard removes key candidates at the start of a name or after punctuation", () => {
+  const secret = "sk-" + "x".repeat(20)
+  const bridgeToken = "aB0_".repeat(10) + "xY9"
+  const ids = [secret, "demo." + secret, "demo " + bridgeToken, bridgeToken, "x".repeat(61)]
+  const dashboard = Report.parseDashboard(JSON.stringify({ models: ids.map(id => ({ id })) }))
+  assert.deepStrictEqual(dashboard.rows.map(row => row.name), ["", "demo.", "demo", "", ""])
+})
+
 test("parseDashboard removes credential-shaped names and discards sensitive fields", () => {
   const secret = "sk-" + "x".repeat(24)
   const bridgeToken = "y".repeat(43)

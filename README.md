@@ -24,7 +24,8 @@ and potential conflicts with other local-model tools.
 
 - `bin/strata-bridge` - the helper (python3, standard library only).
 - `Service.qml` - runs `strata-bridge sync` a few seconds after the shell starts.
-- `BarWidget.qml` - an optional bar indicator (counts only; click to sync).
+- `BarWidget.qml` - an optional bar indicator with counts in the tooltip. Left-click to sync or right-click to open the model list.
+- `Panel.qml` - the model list popup, showing model names, endpoints, and status.
 - `Report.js`, `i18n/en.json`, `i18n/ja.json` - helpers and strings for the QML.
 - `tests/` - the test suite (see "Tests").
 

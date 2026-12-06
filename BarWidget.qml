@@ -5,9 +5,8 @@ import qs.Commons as Commons
 import qs.Ui as Ui
 import "Report.js" as Report
 
-// A bar indicator for the Strata models registered as Omarchy local models. It shows the counts
-// strata-bridge reports (never model names or paths, which are other programs' text); clicking asks
-// for a sync; a problem turns it urgent and swaps the glyph for a warning sign. Nothing runs until the bar loads it or it is clicked.
+// The bar label and tooltip use only counts from the bridge report. Left-click requests a sync.
+// Right-click opens the popup, where Panel.qml displays sanitized model names.
 Ui.BarWidget {
   id: root
   moduleName: "yu1sh.strata-bridge"

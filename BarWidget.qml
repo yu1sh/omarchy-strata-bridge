@@ -5,9 +5,8 @@ import qs.Commons as Commons
 import qs.Ui as Ui
 import "Report.js" as Report
 
-// A bar indicator for the Strata models registered as Omarchy local models. It shows the counts
-// strata-bridge reports (never model names or paths, which are other programs' text); clicking asks
-// for a sync; a problem turns it urgent and swaps the glyph for a warning sign. Nothing runs until the bar loads it or it is clicked.
+// The bar label and tooltip use only counts from the bridge report. Left-click requests a sync.
+// Right-click opens the popup, where Panel.qml displays sanitized model names.
 Ui.BarWidget {
   id: root
   moduleName: "yu1sh.strata-bridge"
@@ -21,6 +20,7 @@ Ui.BarWidget {
   property bool engineMissing: false
   property bool engineCheckFailed: false
   property bool refreshPending: false
+  property bool dashboardOpen: false
 
   readonly property string bridge: String(Qt.resolvedUrl("bin/strata-bridge")).replace(/^file:\/\//, "")
 
@@ -38,6 +38,8 @@ Ui.BarWidget {
   function requestSync() {
     if (!syncProcess.running) syncProcess.running = true
   }
+
+  function close() { dashboardOpen = false }
 
   Component.onCompleted: refresh()
 
@@ -89,7 +91,25 @@ Ui.BarWidget {
       if (root.strataMissing) counts += "\n" + strings.t("strata.missing")
       return counts
     }
-    onPressed: function(mouseButton) { root.requestSync() }
+    onPressed: function(mouseButton) {
+      if (mouseButton === Qt.RightButton && root.bar) root.dashboardOpen = !root.dashboardOpen
+      else root.requestSync()
+    }
     Accessible.onPressAction: root.requestSync()
+  }
+
+  Ui.PopupCard {
+    id: dashboardPopup
+    anchorItem: root
+    bar: root.bar
+    owner: root
+    open: root.dashboardOpen
+    contentWidth: fittedContentWidth(Commons.Style.space(440))
+    contentHeight: fittedContentHeight(Commons.Style.space(360))
+
+    Panel {
+      anchors.fill: parent
+      opened: dashboardPopup.open
+    }
   }
 }

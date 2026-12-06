@@ -1,7 +1,6 @@
 .pragma library
 
-// What strata-bridge prints is data, not markup: text that reaches a notification or a tooltip is
-// stripped of control characters and of the characters that could start markup, and shortened.
+// Strip control characters and markup delimiters before sizing notification text and model names.
 function safeText(text, limit) {
   var s = String(text === undefined || text === null ? "" : text)
   s = s.replace(/[\u0000-\u001f\u007f<>&]/g, " ").replace(/\s+/g, " ").trim()
@@ -59,4 +58,43 @@ function parseStatus(text) {
   } catch (e) {
     return null
   }
+}
+
+function parseDashboard(text) {
+  if (typeof text !== "string" || text.length > 1048576) return null
+  var status
+  try {
+    status = JSON.parse(text)
+  } catch (e) {
+    return null
+  }
+  if (!status || !Array.isArray(status.models)) return null
+
+  var warnings = []
+  if (status.strata === false) warnings.push("strataMissing")
+  if (status.engine === false) warnings.push("engineMissing")
+  if (status.engine_check_failed === true) warnings.push("engineCheckFailed")
+
+  var units = ["active", "activating", "deactivating", "inactive", "failed"]
+  var rows = []
+  for (var i = 0; i < status.models.length; i++) {
+    var model = status.models[i]
+    if (!model || typeof model.id !== "string") return null
+    // Redact token-shaped text before cleanup or truncation can split it.
+    var name = model.id
+    if (name.length > 60 || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name))
+      name = name.replace(/[A-Za-z0-9_-]{43,}/g, "")
+    name = safeText(name.replace(/(^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{16,}/gi, "$1"), 100)
+    var port = Number.isInteger(model.port) && model.port >= 1024 && model.port <= 65535 ? model.port : null
+    var state = model.removed === true ? "removed" : units.indexOf(model.unit) >= 0 ? model.unit : "unknown"
+    var problems = []
+    // The raw problem strings can include paths or credentials. Use their structured causes.
+    if (model.id.endsWith("\n")) problems.push("legacyId")
+    if (model.removed !== true && (model.manifest !== true || model.unit_file !== true || port === null))
+      problems.push("incomplete")
+    if (model.source_exists === false) problems.push("sourceMissing")
+    rows.push({ name: name, state: state, endpoint: port === null ? "" : "http://127.0.0.1:" + port,
+      shared: model.shared === true, problems: problems })
+  }
+  return { rows: rows, warnings: warnings }
 }

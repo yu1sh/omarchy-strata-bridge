@@ -1,0 +1,17 @@
+name: 機能の提案
+description: Strata Bridge に欲しい機能や改善を提案する
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 解決したいこと
+      description: どのような場面で困るかを書いてください。
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 提案する動作
+      description: どのように使えると困りごとが解決するかを書いてください。
+    validations:
+      required: true

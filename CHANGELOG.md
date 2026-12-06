@@ -1,8 +1,18 @@
 # Changelog
 
+リリース前の変更は `Unreleased` に、利用者にとって何が変わるかが分かる形で記録します。追加は `Added`、変更は `Changed`、廃止予定は `Deprecated`、削除は `Removed`、修正は `Fixed`、セキュリティ対応は `Security` に記載します。該当する分類だけを使います。
+
+公開時は該当する項目を `バージョン - YYYY-MM-DD` の節へ移し、互換性を壊す変更には影響と移行手順を添えます。新しいリリースを上に置きます。[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · [バージョンの付け方](docs/support.md#バージョンの付け方)
+
 ## Unreleased
 
+### Added
+
 - Added a quick start, host requirements, troubleshooting, and a widget preview to the README.
-- Corrected the paired model example to use the host-qualified model ID.
 - Added contributor instructions.
-- Made the bar widget's problem state visible without color and gave its button an accessible name and role.
+- Issue と PR のテンプレート、サポートガイド、リリースノートの記載手順を追加。
+- バーのウィジェットで、問題があるときはグリフも警告記号に切り替わるようにし（色だけに頼らない）、ボタンにアクセシビリティの名前とロールを設定した。
+
+### Fixed
+
+- Corrected the paired model example to use the host-qualified model ID.

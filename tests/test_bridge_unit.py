@@ -10,6 +10,7 @@ import http.server
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -454,6 +455,73 @@ class RunCommand(InProcessBridge):
     for args in (["serve", "--port", "1"], ["launch", "--list-presets"]):
       subprocess.run([wrapper, *args], check=True)
       self.assertEqual(record.read_text().split(), args + (["--engine", "mock"] if args[0] == "serve" else []))
+
+
+class PostUpdateHook(InProcessBridge):
+  """The hook runs inside `omarchy update`: whatever happens to the helper, it must return 0, and quickly."""
+
+  def install_from_a_copy(self, root="plugin"):
+    helper = Path(self.sbx.home, root, "bin", "strata-bridge")
+    helper.parent.mkdir(parents=True)
+    shutil.copy(BRIDGE, helper)
+    result = self.sbx.run([helper, "install-hook"])
+    self.assertEqual(result.returncode, 0, result.stderr)
+    return helper, self.bridge.hook_path()
+
+  def run_hook(self, hook, **kwargs):
+    started = time.monotonic()
+    result = self.sbx.run(["bash", hook], **kwargs)
+    return result, time.monotonic() - started
+
+  def test_hook_returns_zero_whatever_became_of_the_helper(self):
+    helper, hook = self.install_from_a_copy()
+    self.sbx.env.update(STRATA_BRIDGE_STRATA=str(Path(self.sbx.home, "no-strata")), STRATA_BRIDGE_ENGINE=str(Path(self.sbx.home, "no-engine")))
+    Path(self.bridge.registry_path()).write_text("{")  # a sync that fails
+    cases = {
+      "sync fails": None,
+      "helper exits 1": "#!/bin/sh\nexit 1\n",
+      "helper is no program": "not a program\n",
+      "helper is not executable": False,
+      "helper is gone": True,
+    }
+    for name, change in cases.items():
+      with self.subTest(name):
+        if change is True:
+          helper.unlink()
+        elif change is False:
+          helper.write_text("#!/bin/sh\nexit 0\n")
+          helper.chmod(0o644)
+        elif change:
+          helper.write_text(change)
+          helper.chmod(0o755)
+        result, _ = self.run_hook(hook)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+    self.assertFalse(helper.exists())
+
+  def test_hook_survives_a_path_with_neither_timeout_nor_python(self):
+    _, hook = self.install_from_a_copy()
+    self.sbx.env["PATH"] = str(Path(self.sbx.home, "empty"))
+    Path(self.sbx.env["PATH"]).mkdir()
+    self.assertEqual(self.sbx.run(["/bin/bash", hook]).returncode, 0)
+
+  def test_hook_stops_waiting_for_a_helper_that_hangs(self):
+    helper, hook = self.install_from_a_copy()
+    text = Path(hook).read_text()
+    self.assertIn(f"timeout {self.bridge.HOOK_TIMEOUT} ", text)
+    Path(hook).write_text(text.replace(f"timeout {self.bridge.HOOK_TIMEOUT} ", "timeout 1 "))  # not a minute in a test
+    helper.write_text("#!/bin/sh\nexec sleep 300\n")
+    result, seconds = self.run_hook(hook, timeout=30)
+    self.assertEqual(result.returncode, 0, result.stderr)
+    self.assertLess(seconds, 20)
+
+  def test_hook_runs_a_quiet_sync_through_a_path_with_spaces(self):
+    helper, hook = self.install_from_a_copy("a plugin dir")
+    self.assertIn("a plugin dir", Path(hook).read_text())
+    calls = Path(self.sbx.home, "calls")
+    helper.write_text(f'#!/bin/sh\nprintf \'%s\\n\' "$@" > {calls}\n')
+    result, _ = self.run_hook(hook)
+    self.assertEqual(result.returncode, 0, result.stderr)
+    self.assertEqual(calls.read_text().split(), ["sync", "--quiet"])
 
 
 class Cleanup(InProcessBridge):

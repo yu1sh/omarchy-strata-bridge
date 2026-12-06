@@ -14,6 +14,7 @@ Run:  python3 -m unittest discover -s tests -v
 import contextlib
 import json
 import os
+import shutil
 import subprocess
 import time
 import unittest
@@ -21,7 +22,7 @@ import urllib.error
 import urllib.request
 from unittest import mock
 
-from support import (BIG, RID, Sandbox, REAL_STRATA, InProcessBridge, load_bridge, needs_engine, needs_engine_and_strata,
+from support import (BIG, BRIDGE, RID, Sandbox, REAL_STRATA, InProcessBridge, load_bridge, needs_engine, needs_engine_and_strata,
                       needs_strata, require_gpu, digest)
 
 
@@ -228,6 +229,15 @@ print(json.dumps([get({}), get({"Authorization": "Bearer wrong-wrong-wrong-wrong
     self.assertEqual(s.run(["bash", hook]).returncode, 0)
     self.assertEqual(s.bridge("remove-hook").returncode, 0)
     self.assertFalse(os.path.exists(hook))
+    # `omarchy update` goes on even when the plugin has been removed since the hook was written.
+    helper = s.path("plugin", "bin", "strata-bridge")
+    os.makedirs(os.path.dirname(helper))
+    shutil.copy(BRIDGE, helper)
+    self.assertEqual(s.run([helper, "install-hook"]).returncode, 0)
+    self.assertEqual(s.run(["bash", hook]).returncode, 0)
+    os.unlink(helper)
+    self.assertEqual(s.run(["bash", hook]).returncode, 0)
+    self.assertEqual(s.bridge("remove-hook").returncode, 0)
 
   def test_14_forget_and_uninstall_leave_nothing_behind(self):
     s = self.sbx

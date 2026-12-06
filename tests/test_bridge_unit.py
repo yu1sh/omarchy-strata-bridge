@@ -219,6 +219,22 @@ class EngineCompatibility(InProcessBridge):
     self.assertTrue(Path(bridge.unit_path(BIG)).is_file())
     self.assertEqual(ports.read_bytes(), before)
 
+  def test_failed_engine_lock_skips_final_status_write(self):
+    bridge = self.bridge
+    self.register_second_model()
+    bridge.remove_unit(BIG)
+    ports = Path(bridge.ports_path())
+    before = json.dumps({BIG: self.sbx.ports[BIG]}).encode()
+    ports.write_bytes(before)
+    with mock.patch.object(bridge, "machine_profile", return_value=PROFILE), \
+         mock.patch.object(bridge, "engine_lock", side_effect=bridge.BridgeError("engine lock is busy")), \
+         mock.patch.object(bridge, "run_engine") as engine:
+      report = self.cli(1, "sync", "--json")
+    engine.assert_not_called()
+    self.assertEqual(report["changed"], [f"{BIG}: unit synchronized"])
+    self.assertIn("engine lock is busy", report["errors"])
+    self.assertEqual(ports.read_bytes(), before)
+
   def test_forget_clears_saved_warning_while_another_model_remains(self):
     bridge = self.bridge
     self.register_second_model()

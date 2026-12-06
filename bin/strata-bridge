@@ -796,6 +796,7 @@ def sync(dry_run=False):
         installed = [rid for rid in report["models"]
                      if not models[rid].get("removed") and os.path.lexists(manifest_path(rid))]
         if installed and not dry_run:
+          ports_ready = False
           with engine_lock():
             ports_ready = all(port_of(rid) is not None for rid in installed)
             if ports_ready:

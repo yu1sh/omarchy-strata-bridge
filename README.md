@@ -124,10 +124,34 @@ To undo only one piece: `strata-bridge remove-hook`, or `strata-bridge forget <i
 with `omarchy models remove strata-<id>` also works; it is then not re-created behind your back (add
 it again to bring it back).
 
+## Compatibility
+
+| Component | Version | Verification |
+| --- | --- | --- |
+| Omarchy | 4.6.0 | Plugin install, fast-forward update, hook path, and removal checked with a temporary home and stubbed shell IPC. |
+| `omarchy-local-ai` | 0.22.0 | Unchanged sync, port preservation when a row is missing, manifest rejection, and recovery checked with the installed engine and a test manifest in a temporary home. |
+| Strata | Terminal 0.1.75.0 / CLI 0.2.28 | Versions recorded in issue #6. Strata was unavailable for this check. The minimum supported version and behavior on older versions remain unverified. |
+
+Sync checks new and updated manifests when it writes them. A compatibility failure during a write
+is reported for that model, and sync continues with the remaining models. After that pass, regular
+sync checks that the installed engine's `omarchy models status --json` lists each registered
+manifest as a text model. The extra check runs only when all those manifests already have valid
+ports, because the engine can allocate ports while producing JSON. When a port is missing or
+invalid, sync skips both the extra check and the final status refresh, and reports the port error
+through its usual error path. `sync --dry-run` skips the extra check.
+
+Compatibility failures appear as sync errors and as a warning in the bar widget. Run
+`strata-bridge sync` for details or to retry after an update. An engine error can also come from
+local state or another model's manifest. A successful `strata-bridge forget` clears the saved
+warning if it names the model being removed. Global warnings are reevaluated on the next sync.
+
+In a temporary home, Omarchy's post-update runner logged a bridge hook failure and ran the next
+hook. The engine status command for existing manifests has a 15-second timeout. A full OS update,
+a live desktop check, and a second machine remain untested. After Omarchy or Strata updates, rerun
+the tests below and record the versions and results here.
+
 ## Known limits
 
-- Install, fast-forward update, hook path, and removal were checked with Omarchy 4.6.0 using a
-  temporary `HOME` and stubbed shell IPC. A live desktop and a second machine still need testing.
 - The engine does not know the model's memory use until it has been started once; until then the
   start check uses the `--peak-*` values or a default (the smaller of 10.4 GiB and 85% of VRAM).
 - The engine can refuse to start a Strata model if another model leaves too little available memory.

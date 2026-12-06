@@ -1,4 +1,5 @@
 import QtQuick
+import Quickshell
 import Quickshell.Io
 import qs.Commons as Commons
 import qs.Ui as Ui
@@ -17,13 +18,20 @@ Ui.BarWidget {
   property int running: 0
   property int problems: 0
   property bool strataMissing: false
+  property bool engineCheckFailed: false
+  property bool refreshPending: false
 
   readonly property string bridge: String(Qt.resolvedUrl("bin/strata-bridge")).replace(/^file:\/\//, "")
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
+  Commons.WatchedFile {
+    path: Quickshell.env("HOME") + "/.local/state/omarchy/strata-bridge/registry.json"
+    onTextChanged: Qt.callLater(root.refresh)
+  }
 
   function refresh() {
-    if (!statusProcess.running) statusProcess.running = true
+    if (statusProcess.running) root.refreshPending = true
+    else statusProcess.running = true
   }
 
   Component.onCompleted: refresh()
@@ -34,11 +42,17 @@ Ui.BarWidget {
     stdout: StdioCollector { id: statusOutput; waitForEnd: true }
     onExited: {
       var status = Report.parseStatus(statusOutput.text)
-      if (!status) return
-      root.total = status.total
-      root.running = status.running
-      root.problems = status.problems
-      root.strataMissing = status.strataMissing
+      if (status) {
+        root.total = status.total
+        root.running = status.running
+        root.problems = status.problems
+        root.strataMissing = status.strataMissing
+        root.engineCheckFailed = status.engineCheckFailed
+      }
+      if (root.refreshPending) {
+        root.refreshPending = false
+        Qt.callLater(root.refresh)
+      }
     }
   }
 
@@ -60,7 +74,9 @@ Ui.BarWidget {
       var counts = strings.tn("tooltip.models", root.total).arg(Commons.I18n.formatNumber(root.total))
         + " · " + strings.tn("tooltip.running", root.running).arg(Commons.I18n.formatNumber(root.running))
         + (root.problems > 0 ? " · " + strings.tn("tooltip.problems", root.problems).arg(Commons.I18n.formatNumber(root.problems)) : "")
-      return root.strataMissing ? counts + "\n" + strings.t("strata.missing") : counts
+      if (root.engineCheckFailed) counts += "\n" + strings.t("engine.checkFailed")
+      if (root.strataMissing) counts += "\n" + strings.t("strata.missing")
+      return counts
     }
     onPressed: function(mouseButton) {
       if (!syncProcess.running) syncProcess.running = true

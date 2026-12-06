@@ -49,6 +49,12 @@ class BridgeError(Exception):
   pass
 
 
+class EngineCompatibilityError(BridgeError):
+  def __init__(self, detail, rid=None):
+    super().__init__(f"Cannot confirm compatibility with the installed Omarchy AI engine: {detail}")
+    self.rid = rid
+
+
 class SyncReport(TypedDict):
   ok: bool
   strata: bool
@@ -235,21 +241,31 @@ def read_allocatable_ports():
   return ports
 
 
-def engine_status():
+def engine_status(timeout=180):
   """The engine's own reading of every model, or an error: the check that a manifest is one it can use."""
-  read_allocatable_ports()
-  result = run_engine("status", "--json", timeout=180)
+  try:
+    read_allocatable_ports()
+    result = run_engine("status", "--json", timeout=timeout)
+  except (BridgeError, OSError, UnicodeError) as error:
+    raise EngineCompatibilityError(error) from None
   if result.returncode != 0:
     last = (result.stderr.strip().splitlines() or ["no output"])[-1][:200]
-    raise BridgeError(f"`omarchy models status` fails: {last}")
+    raise EngineCompatibilityError(f"`omarchy models status` fails: {last}")
   try:
     status = json.loads(result.stdout)
     models = status["models"]
     if not isinstance(models, dict):
       raise TypeError
   except (ValueError, KeyError, TypeError):
-    raise BridgeError("`omarchy models status` printed something that isn't a status")
+    raise EngineCompatibilityError("`omarchy models status` printed something that isn't a status") from None
   return status
+
+
+def engine_text_model(status, rid):
+  row = status["models"].get(rid)
+  if not isinstance(row, dict) or row.get("recipe") != rid or row.get("kind") != "text":
+    raise EngineCompatibilityError(f"the engine doesn't list {rid} as a text model", rid)
+  return row
 
 
 @contextlib.contextmanager
@@ -545,10 +561,7 @@ def install_manifest(rid, manifest):
     ports_before = read_allocatable_ports()
     write_atomic(path, json.dumps(manifest, indent=2) + "\n")
     try:
-      status = engine_status()
-      row = status["models"].get(rid)
-      if not isinstance(row, dict) or row.get("recipe") != rid or row.get("kind") != "text":
-        raise BridgeError(f"the engine doesn't list {rid} as a text model")
+      row = engine_text_model(engine_status(), rid)
     except (BridgeError, OSError):
       if before is None:
         os.unlink(path)
@@ -561,7 +574,7 @@ def install_manifest(rid, manifest):
             del ports[rid]
             write_atomic(port_file, json.dumps(ports, indent=2, sort_keys=True) + "\n")
       raise
-  return status["models"][rid]
+  return row
 
 
 def port_of(rid):
@@ -719,6 +732,8 @@ def sync_one(rid, entry, profile, report, dry_run=False):
     if not dry_run:
       try:
         install_manifest(rid, desired)
+      except EngineCompatibilityError:
+        raise
       except (BridgeError, OSError) as error:
         report["errors"].append(f"{rid}: {error}")
         return
@@ -740,6 +755,7 @@ def sync_one(rid, entry, profile, report, dry_run=False):
 
 def sync(dry_run=False):
   report: SyncReport = {"ok": True, "strata": strata_available(), "changed": [], "warnings": [], "errors": [], "notes": [], "models": []}
+  ports_ready = True
   with registry_lock():
     registry = load_registry()
     if registry["models"] and not dry_run:
@@ -762,16 +778,39 @@ def sync(dry_run=False):
       except BridgeError as error:
         report["warnings"].append(str(error))
     models = {rid: entry for rid, entry in registry["models"].items() if ID_RE.match(rid)}
+    report["models"] = sorted(models)
     for rid in sorted(registry["models"].keys() - models.keys()):
       report["warnings"].append(f"{rid!r}: legacy id skipped; forget the exact id and register it again")
-    if models:
-      profile = machine_profile()
-      for rid in sorted(models):
-        sync_one(rid, models[rid], profile, report, dry_run)
-        report["models"].append(rid)
+    try:
+      registry.pop("engine_compatibility_problem", None)
+      if models:
+        profile = machine_profile()
+        for rid in report["models"]:
+          try:
+            sync_one(rid, models[rid], profile, report, dry_run)
+          except EngineCompatibilityError as error:
+            problem = f"{rid}: {error}"
+            report["errors"].append(problem)
+            registry.setdefault("engine_compatibility_problem", {"message": problem, "rid": error.rid})
+        # status --json can allocate ports, even without --write.
+        installed = [rid for rid in report["models"]
+                     if not models[rid].get("removed") and os.path.lexists(manifest_path(rid))]
+        if installed and not dry_run:
+          with engine_lock():
+            ports_ready = all(port_of(rid) is not None for rid in installed)
+            if ports_ready:
+              status = engine_status(timeout=15)
+              for rid in installed:
+                if os.path.lexists(manifest_path(rid)):
+                  engine_text_model(status, rid)
+    except EngineCompatibilityError as error:
+      registry.setdefault("engine_compatibility_problem", {"message": str(error), "rid": error.rid})
+      report["errors"].append(str(error))
+    except (BridgeError, OSError) as error:
+      report["errors"].append(str(error))
     if not dry_run:
       save_registry(registry)
-  if report["changed"] and not dry_run:
+  if report["changed"] and not dry_run and ports_ready:
     run_engine("status", "--write", timeout=120)
   report["ok"] = not report["errors"]
   return report
@@ -934,6 +973,9 @@ def cmd_forget(args):
       raise BridgeError(f"{rid} isn't registered with strata-bridge")
     forget_model(rid, registry)
     del registry["models"][rid]
+    problem = registry.get("engine_compatibility_problem")
+    if isinstance(problem, dict) and problem.get("rid") == rid:
+      registry.pop("engine_compatibility_problem")
     save_registry(registry)
   run_engine("status", "--write", timeout=120)
   return 0
@@ -1012,6 +1054,12 @@ def cmd_status(args):
                  "unit": "unknown" if legacy_id(rid) else unit_state(rid)[0], "port": port_of(rid), "shared": rid in shared_ids(),
                  "source_exists": os.path.isfile(entry["source"])})
   problems = []
+  engine_problem = registry.get("engine_compatibility_problem")
+  if isinstance(engine_problem, dict):
+    engine_problem = engine_problem.get("message")
+  engine_check_failed = bool(rows and isinstance(engine_problem, str) and engine_problem)
+  if engine_check_failed:
+    problems.append(engine_problem)
   for row in rows:
     if legacy_id(row["id"]):
       problems.append(f"{row['id']!r}: legacy id; forget the exact id and register it again")
@@ -1020,7 +1068,7 @@ def cmd_status(args):
     if not row["source_exists"]:
       problems.append(f"{row['id']}: its run config is missing ({row['source']})")
   out = {"version": VERSION, "discover": registry["discover"], "hook": os.path.isfile(hook_path()), "models": rows,
-         "problems": problems, "strata": strata_available(), "engine": False}
+         "problems": problems, "strata": strata_available(), "engine": False, "engine_check_failed": engine_check_failed}
   with contextlib.suppress(BridgeError):
     out["engine"] = bool(shutil.which(engine_command()))
   if args.json:

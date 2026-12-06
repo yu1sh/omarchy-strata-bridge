@@ -59,3 +59,15 @@ Not verified:
 - **Other themes:** the new glyph was rendered only in Tokyo Night. The two light palettes and their contrast were not re-rendered. The warning triangle's shape does not depend on theme color.
 
 Full Issue #11 acceptance remains open for those items and for the manual checks listed above.
+
+## Main branch check on 2026-12-07
+
+At `eb2bd87`, the tip of `main` at the time of the check:
+
+- `omarchy plugin validate "$PWD"` exited 0 with no output.
+- `omarchy agent look plugin "$PWD" --set problems=1` exited 0 and produced a
+  240 × 68 PNG for a 27 × 26 logical widget. The monitor probe printed a jq
+  parse error before the CLI continued with its offscreen fallback.
+
+Both commands used a temporary HOME and XDG directories. The preview ran
+outside the live shell session. Live bar and tooltip behavior remain unverified.

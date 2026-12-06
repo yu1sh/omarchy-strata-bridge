@@ -18,3 +18,9 @@
 
 - Corrected the paired model example to use the host-qualified model ID.
 - バーの右クリックから開ける読み取り専用の Strata ダッシュボードを追加。
+
+### Changed
+
+- README に利用対象、共有範囲、併用時の注意点とトラブルシューティングを追記し、仕組みを説明する文書を追加した。
+- プラグイン ID と公開履歴の再確認、main の UI 検証結果、実機検証チェックリストを記録した。
+- CI の Actions をコミット SHA に固定し、pyflakes のバージョンを固定した。

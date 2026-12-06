@@ -24,7 +24,8 @@ and potential conflicts with other local-model tools.
 
 - `bin/strata-bridge` - the helper (python3, standard library only).
 - `Service.qml` - runs `strata-bridge sync` a few seconds after the shell starts.
-- `BarWidget.qml` - an optional bar indicator (counts only; click to sync).
+- `BarWidget.qml` - an optional bar indicator with counts in the tooltip. Left-click to sync or right-click to open the model list.
+- `Panel.qml` - the model list popup, showing model names, endpoints, and status.
 - `Report.js`, `i18n/en.json`, `i18n/ja.json` - helpers and strings for the QML.
 - `tests/` - the test suite (see "Tests").
 
@@ -63,6 +64,8 @@ points to an old checkout or is dangling, remove that symlink before recreating 
 You can also run the helper by its full path.
 
 ![Strata Bridge widget preview in Tokyo Night with warnings](docs/images/widget-preview.png)
+
+Right-click the bar widget to open the [read-only Strata dashboard](docs/dashboard.md).
 
 ### 2. Add and start a model
 

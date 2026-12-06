@@ -17,3 +17,4 @@
 ### Fixed
 
 - Corrected the paired model example to use the host-qualified model ID.
+- バーの右クリックから開ける読み取り専用の Strata ダッシュボードを追加。

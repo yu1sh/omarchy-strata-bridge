@@ -308,6 +308,70 @@ class EngineCompatibility(InProcessBridge):
     self.assertTrue(status["engine_check_failed"])
     self.assertEqual(status["problems"], report["errors"])
 
+  def run_with_final_status_write(self, args, outcome):
+    """`args` with an engine whose last call, `status --write`, ends as `outcome` says: (exit code, stdout, stderr, timeouts it was given)."""
+    bridge = self.bridge
+    writes = []
+
+    def engine(*call, timeout):
+      if call == ("status", "--write"):
+        writes.append(timeout)
+        if isinstance(outcome, Exception):
+          raise outcome
+        return outcome
+      return subprocess.CompletedProcess([], 0, json.dumps({"models": {RID: {"recipe": RID, "kind": "text"}}}), "")
+
+    with mock.patch.object(bridge, "machine_profile", return_value=PROFILE), mock.patch.object(bridge, "run_engine", side_effect=engine):
+      with mock.patch("sys.stdout", new_callable=io.StringIO) as out, mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+        code = bridge.main(args)
+    return code, out.getvalue(), err.getvalue(), writes
+
+  # Recorded as they are, not as they should be: a failed write is ignored, and one that times out ends the
+  # command with an error although everything it was asked to do is done and saved (see the pull request).
+  WRITE_FAILS = subprocess.CompletedProcess([], 1, "", "write failed")
+
+  def timed_out(self):
+    return self.bridge.BridgeError("omarchy-local-ai status didn't answer in 120s")
+
+  def test_sync_ignores_a_failing_final_status_write(self):
+    self.bridge.remove_unit(RID)
+    code, out, err, writes = self.run_with_final_status_write(["sync", "--json"], self.WRITE_FAILS)
+    self.assertEqual((code, err, writes), (0, "", [120]))
+    self.assertEqual(json.loads(out)["changed"], [f"{RID}: unit synchronized"])
+
+  def test_sync_that_cannot_wait_for_the_final_status_write_prints_no_report(self):
+    self.bridge.remove_unit(RID)
+    code, out, err, writes = self.run_with_final_status_write(["sync", "--json"], self.timed_out())
+    self.assertEqual((code, out, writes), (1, "", [120]))
+    self.assertEqual(err, "Error: omarchy-local-ai status didn't answer in 120s\n")
+    self.assertTrue(self.unit.is_file(), "the unit was written before the engine was asked")
+
+  def test_forget_ignores_a_failing_final_status_write(self):
+    code, out, err, writes = self.run_with_final_status_write(["forget", RID], self.WRITE_FAILS)
+    self.assertEqual((code, err, writes), (0, "", [120]))
+    self.assertFalse(self.unit.exists() or self.manifest.exists())
+    self.assertEqual(self.bridge.load_registry()["models"], {})
+
+  def test_forget_that_cannot_wait_for_the_final_status_write_has_removed_the_model_all_the_same(self):
+    code, out, err, writes = self.run_with_final_status_write(["forget", RID], self.timed_out())
+    self.assertEqual((code, writes), (1, [120]))
+    self.assertIn("didn't answer in 120s", err)
+    self.assertFalse(self.unit.exists() or self.manifest.exists())
+    self.assertEqual(self.bridge.load_registry()["models"], {})
+
+  def test_uninstall_ignores_a_failing_final_status_write(self):
+    code, out, err, writes = self.run_with_final_status_write(["uninstall", "--yes"], self.WRITE_FAILS)
+    self.assertEqual((code, err, writes), (0, "", [120]))
+    self.assertIn("Uninstalled.", out)
+    self.assertFalse(self.unit.exists() or self.manifest.exists() or Path(self.bridge.registry_path()).exists())
+
+  def test_uninstall_that_cannot_wait_for_the_final_status_write_has_removed_everything_without_saying_so(self):
+    code, out, err, writes = self.run_with_final_status_write(["uninstall", "--yes"], self.timed_out())
+    self.assertEqual((code, writes), (1, [120]))
+    self.assertIn("didn't answer in 120s", err)
+    self.assertNotIn("Uninstalled.", out)
+    self.assertFalse(self.unit.exists() or self.manifest.exists() or Path(self.bridge.registry_path()).exists())
+
   def test_dry_run_does_not_call_engine_status(self):
     bridge = self.bridge
     with mock.patch.object(bridge, "machine_profile", return_value=PROFILE), mock.patch.object(bridge, "run_engine") as engine:

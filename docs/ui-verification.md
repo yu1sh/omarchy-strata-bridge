@@ -4,7 +4,7 @@ Reviewed on 2026-12-06 at commit `5eacfec` with Omarchy 4.6.0, Qt Base and Decla
 
 ## Validation and preview
 
-`omarchy plugin validate "$PWD"` exited 0 on the checkout. The plugin unittest suite and the standalone `Report.js` suite each passed all eight tests.
+`omarchy plugin validate "$PWD"` exited 0 on the checkout. The baseline plugin unittest and standalone `Report.js` suites passed eight tests each. After the notification and tooltip fixes, the suites passed eight and ten tests respectively.
 
 `omarchy agent look plugin <fixture-dir> --out <file>` rendered each state below. The fixture copied the checkout's manifest, QML, JS and catalogs. Its bridge returned no status payload so startup could run without overwriting the properties supplied by `--set`. Each command exited 0, reported a 27 × 26 widget, and emitted no plugin QML diagnostics. The monitor probe emitted a jq parse error when pointed away from the live Hyprland session, and the CLI took its offscreen fallback.
 

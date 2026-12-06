@@ -10,9 +10,10 @@ function safeText(text, limit) {
 }
 
 function notificationText(text, limit) {
-  var sanitized = safeText(text, limit)
+  var max = limit || 160
+  var sanitized = safeText(text, max)
   // The notification CLI also parses options in the description slot.
-  return sanitized.charAt(0) === "-" ? " " + sanitized : sanitized
+  return sanitized.charAt(0) === "-" ? " " + safeText(sanitized, max - 1) : sanitized
 }
 
 function count(value) {

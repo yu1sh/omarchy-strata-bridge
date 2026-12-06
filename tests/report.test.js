@@ -25,7 +25,7 @@ test("the service passes sanitized title and body as notification text arguments
   notify(" Ready ", "Text with - inside", Report, Util)
   notify("", "", Report, Util)
   assert.deepStrictEqual(calls, [
-    ["omarchy-notification-send", " --sample", " -sample " + "x".repeat(191) + "…"],
+    ["omarchy-notification-send", " --sample", " -sample " + "x".repeat(190) + "…"],
     ["omarchy-notification-send", "Ready", "Text with - inside"],
     ["omarchy-notification-send", "", ""]
   ])

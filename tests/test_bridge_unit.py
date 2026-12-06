@@ -424,6 +424,38 @@ class KeyAndUnit(InProcessBridge):
       self.assertEqual(digest(self.bridge.ensure_key()), digests.pop())
 
 
+class RunCommand(InProcessBridge):
+  """`run` is what the unit executes: its Strata command line comes from the registry, never from the environment."""
+
+  def fake_strata(self, name="strata"):
+    path = Path(self.sbx.home, name)
+    record = Path(self.sbx.home, f"{name}.argv")
+    path.write_text(f'#!/bin/sh\nprintf \'%s\\n\' "$@" > {record}\n')
+    path.chmod(0o755)
+    return path, record
+
+  def test_the_serve_command_line_ignores_the_environment(self):
+    bridge = self.bridge
+    bridge.save_registry({"models": {RID: {"source": self.sbx.source}}})
+    manifest = Path(bridge.manifest_path(RID))
+    manifest.parent.mkdir()
+    manifest.write_text("{}")
+    strata, record = self.fake_strata()
+    self.sbx.env.update(STRATA_BRIDGE_STRATA=str(strata), STRATA_BRIDGE_SERVE_EXTRA="--host 0.0.0.0 --api-key none")
+    result = self.sbx.bridge("run", RID)
+    self.assertEqual(result.returncode, 0, result.stderr)
+    self.assertEqual(record.read_text().split(), ["serve", "--profile", bridge.derived_config_path(RID), "--host", "127.0.0.1",
+                                                  "--port", str(self.sbx.ports[RID])])
+
+  def test_the_test_sandbox_adds_the_mock_engine_to_serve_only(self):
+    real, record = self.fake_strata("real-strata")
+    with mock.patch.object(support, "REAL_STRATA", str(real)):
+      wrapper = self.sbx.mock_engine_strata()
+    for args in (["serve", "--port", "1"], ["launch", "--list-presets"]):
+      subprocess.run([wrapper, *args], check=True)
+      self.assertEqual(record.read_text().split(), args + (["--engine", "mock"] if args[0] == "serve" else []))
+
+
 class Cleanup(InProcessBridge):
   def register(self):
     self.bridge.save_registry({"models": {RID: {"source": self.sbx.source}}})

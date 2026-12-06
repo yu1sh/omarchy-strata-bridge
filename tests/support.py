@@ -15,6 +15,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import shlex
 import shutil
 import socket
 import subprocess
@@ -65,7 +66,7 @@ class Sandbox:
     self.sd = os.path.join(self.home, ".fake-sd")
     self.env = {k: v for k, v in os.environ.items() if not k.startswith(("XDG_", "OMARCHY_LOCAL", "STRATA_"))}
     self.env.update(HOME=self.home, PATH=FAKEBIN + os.pathsep + REAL_PATH, FAKE_SD=self.sd,
-                    STRATA_BRIDGE_STRATA=REAL_STRATA or "", STRATA_BRIDGE_SERVE_EXTRA="--engine mock")
+                    STRATA_BRIDGE_STRATA=self.mock_engine_strata() if REAL_STRATA else "")
     os.makedirs(os.path.join(self.home, "src"))
     self.source = os.path.join(self.home, "src", "model-a.json")
     with open(self.source, "w") as f:
@@ -81,6 +82,15 @@ class Sandbox:
     with open(os.path.join(state, "ports.json"), "w") as f:
       json.dump(self.ports, f)
     self.state = state
+
+  def mock_engine_strata(self):
+    """The real Strata, except that `serve` gets `--engine mock`: no GPU, no model. The bridge itself takes
+    no extra serve arguments from the environment, so the tests put them in the executable it launches."""
+    path = os.path.join(self.home, ".fake-strata")
+    with open(path, "w") as f:
+      f.write(f'#!/bin/sh\n[ "$1" = serve ] && set -- "$@" --engine mock\nexec {shlex.quote(REAL_STRATA or "")} "$@"\n')
+    os.chmod(path, 0o755)
+    return path
 
   def run(self, argv, **kwargs):
     kwargs.setdefault("timeout", 240)

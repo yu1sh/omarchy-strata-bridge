@@ -1121,8 +1121,7 @@ def cmd_run(args):
   env["STRATA_API_KEY"] = key
   for name in ("STRATA_ALLOWED_HOSTS",):
     env.pop(name, None)
-  extra = os.environ.get("STRATA_BRIDGE_SERVE_EXTRA", "").split()  # tests only: e.g. --engine mock
-  argv = [strata_command(), "serve", "--profile", path, "--host", LOOPBACK, "--port", str(port), *extra]
+  argv = [strata_command(), "serve", "--profile", path, "--host", LOOPBACK, "--port", str(port)]
   say(f"Serving {rid} on {LOOPBACK}:{port} (key required)")
   os.execve(argv[0], argv, env)
 

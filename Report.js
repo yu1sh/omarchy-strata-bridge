@@ -27,7 +27,7 @@ function parseSync(text) {
   }
 }
 
-// The JSON `strata-bridge status --json` prints, reduced to counts and Strata availability.
+// The JSON `strata-bridge status --json` prints, reduced to counts and setup warnings.
 function parseStatus(text) {
   try {
     var status = JSON.parse(text)
@@ -40,7 +40,8 @@ function parseStatus(text) {
     var problems = Array.isArray(status.problems) ? status.problems.length : 0
     var strataMissing = status.strata === false
     if (status.engine === false || (strataMissing && status.models.length > 0)) problems++
-    return { total: status.models.length, running: running, problems: problems, strataMissing: strataMissing }
+    return { total: status.models.length, running: running, problems: problems, strataMissing: strataMissing,
+      engineCheckFailed: status.engine_check_failed === true }
   } catch (e) {
     return null
   }

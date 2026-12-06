@@ -19,7 +19,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from support import BRIDGE, RID, InProcessBridge, digest, free_port, load_bridge
+from support import BIG, BRIDGE, RID, InProcessBridge, digest, free_port, load_bridge
 
 # What `omarchy models profile` prints for one NVIDIA card, kept here so a manifest can be built without a GPU.
 PROFILE = {
@@ -94,6 +94,179 @@ class ManifestGuard(InProcessBridge):
           engine.assert_not_called()
         self.assertFalse(manifest.exists())
         self.assertEqual(ports.read_bytes(), original)
+
+
+class EngineCompatibility(InProcessBridge):
+  def setUp(self):
+    super().setUp()
+    bridge = self.bridge
+    entry = {"source": self.sbx.source, "installed": True}
+    bridge.save_registry({"models": {RID: entry}})
+    self.manifest = Path(bridge.manifest_path(RID))
+    self.manifest.parent.mkdir()
+    config = bridge.load_run_config(entry["source"])
+    self.manifest.write_text(json.dumps(bridge.build_manifest(RID, entry, config, PROFILE)))
+    bridge.write_unit(RID)
+    self.unit = Path(bridge.unit_path(RID))
+
+  def cli(self, exit_code, *args):
+    with mock.patch("sys.stdout", new_callable=io.StringIO) as output:
+      self.assertEqual(self.bridge.main(args), exit_code)
+    return json.loads(output.getvalue())
+
+  def test_unchanged_sync_checks_engine_and_status_reports_failure_until_success(self):
+    bridge = self.bridge
+    before = self.manifest.read_bytes(), self.unit.read_bytes()
+    failures = [
+      (subprocess.CompletedProcess([], 1, "", "status rejected"), "status rejected"),
+      (subprocess.CompletedProcess([], 0, "invalid json", ""), "isn't a status"),
+      (subprocess.CompletedProcess([], 0, '{"models":[]}', ""), "isn't a status"),
+      (subprocess.CompletedProcess([], 0, '{"models":{}}', ""), "as a text model"),
+      (subprocess.CompletedProcess([], 0, json.dumps({"models": {RID: {"recipe": RID, "kind": "image"}}}), ""), "as a text model"),
+      (bridge.BridgeError("omarchy-local-ai status didn't answer in 15s"), "didn't answer"),
+      (FileNotFoundError("missing engine"), "missing engine"),
+    ]
+    for result, detail in failures:
+      with self.subTest(detail=detail):
+        with mock.patch.object(bridge, "machine_profile", return_value=PROFILE), mock.patch.object(bridge, "run_engine", side_effect=[result]) as engine:
+          report = self.cli(1, "sync", "--json")
+          engine.assert_called_once_with("status", "--json", timeout=15)
+        self.assertFalse(report["ok"])
+        self.assertEqual(report["models"], [RID])
+        self.assertEqual(report["changed"], [])
+        problem, = report["errors"]
+        self.assertIn("Cannot confirm compatibility", problem)
+        self.assertIn(detail, problem)
+        status = self.cli(0, "status", "--json")
+        self.assertTrue(status["engine_check_failed"])
+        self.assertIn(problem, status["problems"])
+        self.assertEqual((self.manifest.read_bytes(), self.unit.read_bytes()), before)
+
+    good = subprocess.CompletedProcess([], 0, json.dumps({"models": {RID: {"recipe": RID, "kind": "text"}}}), "")
+    with mock.patch.object(bridge, "machine_profile", return_value=PROFILE):
+      with mock.patch.object(bridge, "run_engine", return_value=good) as engine:
+        report = self.cli(0, "sync", "--json")
+        engine.assert_called_once_with("status", "--json", timeout=15)
+    self.assertEqual(report["changed"], [])
+    self.assertFalse(self.cli(0, "status", "--json")["engine_check_failed"])
+    self.assertEqual((self.manifest.read_bytes(), self.unit.read_bytes()), before)
+
+  def register_second_model(self):
+    bridge = self.bridge
+    registry = bridge.load_registry()
+    entry = {"source": self.sbx.big_source, "installed": True}
+    registry["models"][BIG] = entry
+    config = bridge.load_run_config(entry["source"])
+    Path(bridge.manifest_path(BIG)).write_text(json.dumps(bridge.build_manifest(BIG, entry, config, PROFILE)))
+    bridge.write_unit(BIG)
+    bridge.save_registry(registry)
+
+  def test_a_missing_or_invalid_port_skips_extra_status_for_all_registered_models(self):
+    bridge = self.bridge
+    self.register_second_model()
+    ports = Path(bridge.ports_path())
+    Path(self.sbx.sd, bridge.unit_name(RID) + ".json").write_text('{"active":"active","sub":"running","pid":null}')
+    for table in ({BIG: self.sbx.ports[BIG]}, {BIG: self.sbx.ports[BIG], RID: 65536}):
+      with self.subTest(ports=table):
+        before = json.dumps(table).encode()
+        ports.write_bytes(before)
+        with mock.patch.object(bridge, "machine_profile", return_value=PROFILE), mock.patch.object(bridge, "run_engine") as engine:
+          report = self.cli(1, "sync", "--json")
+          engine.assert_not_called()
+        self.assertEqual(report["errors"], [f"{RID}: the engine hasn't given it a port"])
+        self.assertEqual(ports.read_bytes(), before)
+        status = self.cli(0, "status", "--json")
+        self.assertFalse(status["engine_check_failed"])
+        self.assertEqual(status["models"][0]["unit"], "active")
+
+  def test_manifest_readback_failure_allows_later_repair_before_extra_status(self):
+    bridge = self.bridge
+    self.register_second_model()
+    registry = bridge.load_registry()
+    registry["models"][RID]["name"] = "Updated name"
+    bridge.save_registry(registry)
+    later_unit = Path(bridge.unit_path(BIG))
+    bridge.remove_unit(BIG)
+    error = bridge.EngineCompatibilityError("readback failed")
+
+    def engine(*args, timeout):
+      self.assertTrue(later_unit.is_file())
+      rows = {rid: {"recipe": rid, "kind": "text"} for rid in (RID, BIG)}
+      return subprocess.CompletedProcess([], 0, json.dumps({"models": rows}), "")
+
+    with mock.patch.object(bridge, "machine_profile", return_value=PROFILE), \
+         mock.patch.object(bridge, "install_manifest", side_effect=error) as install, \
+         mock.patch.object(bridge, "run_engine", side_effect=engine) as run_engine:
+      report = self.cli(1, "sync", "--json")
+    self.assertEqual(install.call_args.args[0], RID)
+    self.assertEqual([call.args for call in run_engine.call_args_list], [("status", "--json"), ("status", "--write")])
+    self.assertEqual(report["errors"], [f"{RID}: {error}"])
+    self.assertEqual(report["changed"], [f"{BIG}: unit synchronized"])
+    self.assertTrue(self.cli(0, "status", "--json")["engine_check_failed"])
+
+  def test_missing_port_skips_final_status_write_after_another_unit_is_repaired(self):
+    bridge = self.bridge
+    self.register_second_model()
+    bridge.remove_unit(BIG)
+    ports = Path(bridge.ports_path())
+    before = json.dumps({BIG: self.sbx.ports[BIG]}).encode()
+    ports.write_bytes(before)
+    with mock.patch.object(bridge, "machine_profile", return_value=PROFILE), mock.patch.object(bridge, "run_engine") as engine:
+      report = self.cli(1, "sync", "--json")
+    engine.assert_not_called()
+    self.assertEqual(report["changed"], [f"{BIG}: unit synchronized"])
+    self.assertEqual(report["errors"], [f"{RID}: the engine hasn't given it a port"])
+    self.assertTrue(Path(bridge.unit_path(BIG)).is_file())
+    self.assertEqual(ports.read_bytes(), before)
+
+  def test_failed_engine_lock_skips_final_status_write(self):
+    bridge = self.bridge
+    self.register_second_model()
+    bridge.remove_unit(BIG)
+    ports = Path(bridge.ports_path())
+    before = json.dumps({BIG: self.sbx.ports[BIG]}).encode()
+    ports.write_bytes(before)
+    with mock.patch.object(bridge, "machine_profile", return_value=PROFILE), \
+         mock.patch.object(bridge, "engine_lock", side_effect=bridge.BridgeError("engine lock is busy")), \
+         mock.patch.object(bridge, "run_engine") as engine:
+      report = self.cli(1, "sync", "--json")
+    engine.assert_not_called()
+    self.assertEqual(report["changed"], [f"{BIG}: unit synchronized"])
+    self.assertIn("engine lock is busy", report["errors"])
+    self.assertEqual(ports.read_bytes(), before)
+
+  def test_forget_clears_saved_warning_while_another_model_remains(self):
+    bridge = self.bridge
+    self.register_second_model()
+    registry = bridge.load_registry()
+    registry["engine_compatibility_problem"] = {"message": f"the engine doesn't list {RID} as a text model", "rid": RID}
+    bridge.save_registry(registry)
+    self.assertTrue(self.cli(0, "status", "--json")["engine_check_failed"])
+    with mock.patch.object(bridge, "run_engine"):
+      self.assertEqual(bridge.main(["forget", RID]), 0)
+    status = self.cli(0, "status", "--json")
+    self.assertEqual([row["id"] for row in status["models"]], [BIG])
+    self.assertFalse(status["engine_check_failed"])
+    self.assertEqual(status["problems"], [])
+
+  def test_forget_keeps_another_models_warning(self):
+    bridge = self.bridge
+    self.register_second_model()
+    rows = {BIG: {"recipe": BIG, "kind": "text"}}
+    result = subprocess.CompletedProcess([], 0, json.dumps({"models": rows}), "")
+    with mock.patch.object(bridge, "machine_profile", return_value=PROFILE), mock.patch.object(bridge, "run_engine", return_value=result):
+      report = self.cli(1, "sync", "--json")
+      self.assertEqual(bridge.main(["forget", BIG]), 0)
+    status = self.cli(0, "status", "--json")
+    self.assertEqual([row["id"] for row in status["models"]], [RID])
+    self.assertTrue(status["engine_check_failed"])
+    self.assertEqual(status["problems"], report["errors"])
+
+  def test_dry_run_does_not_call_engine_status(self):
+    bridge = self.bridge
+    with mock.patch.object(bridge, "machine_profile", return_value=PROFILE), mock.patch.object(bridge, "run_engine") as engine:
+      self.assertEqual(self.cli(0, "sync", "--json", "--dry-run")["changed"], [])
+      engine.assert_not_called()
 
 
 class KeyAndUnit(InProcessBridge):

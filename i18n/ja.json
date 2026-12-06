@@ -4,6 +4,7 @@
   "tooltip.running": { "other": "稼働中 %1 件" },
   "tooltip.problems": { "other": "問題 %1 件" },
   "strata.missing": "Strata が未導入です。Strata の公式サイトからインストールしてください。",
+  "engine.checkFailed": "Omarchy の AI エンジンとの互換性を確認できませんでした。詳しくは strata-bridge sync を実行してください。",
   "notify.strataMissing.title": "Strata のセットアップ",
   "notify.synced.title": "Strata モデル",
   "notify.synced.body": { "other": "omarchy models で使えるように %1 件を更新しました" },

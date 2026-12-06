@@ -33,12 +33,12 @@ test("parseSync distinguishes missing Strata from an empty registry without repo
 
 test("parseStatus counts models, running ones and problems", () => {
   const status = Report.parseStatus(JSON.stringify({ models: [{ id: "x", unit: "active" }, { id: "y", unit: "inactive" }, { id: "z", unit: "activating" }], problems: ["p"], strata: true, engine: true }))
-  assert.deepStrictEqual(status, { total: 3, running: 2, problems: 1, strataMissing: false })
+  assert.deepStrictEqual(status, { total: 3, running: 2, problems: 1, strataMissing: false, engineCheckFailed: false })
   assert.strictEqual(Report.parseStatus("{}"), null)
 })
 
 test("parseStatus distinguishes missing Strata from zero models without adding a problem", () => {
-  const empty = { total: 0, running: 0, problems: 0, strataMissing: false }
+  const empty = { total: 0, running: 0, problems: 0, strataMissing: false, engineCheckFailed: false }
   assert.deepStrictEqual(Report.parseStatus('{"models":[],"strata":false,"engine":true}'), { ...empty, strataMissing: true })
   assert.deepStrictEqual(Report.parseStatus('{"models":[],"strata":true,"engine":true}'), empty)
   assert.deepStrictEqual(Report.parseStatus('{"models":[]}'), empty)
@@ -48,9 +48,14 @@ test("parseStatus distinguishes missing Strata from zero models without adding a
 test("parseStatus counts missing Strata as a problem when a model is registered", () => {
   const status = { models: [{ unit: "inactive" }], strata: false, engine: true }
   assert.deepStrictEqual(Report.parseStatus(JSON.stringify(status)), {
-    total: 1, running: 0, problems: 1, strataMissing: true
+    total: 1, running: 0, problems: 1, strataMissing: true, engineCheckFailed: false
   })
   assert.strictEqual(Report.parseStatus(JSON.stringify({ ...status, engine: false })).problems, 1)
+})
+
+test("parseStatus exposes a failed engine check through the existing problem count", () => {
+  const status = Report.parseStatus('{"models":[{}],"problems":["engine rejected the manifest"],"engine":true,"engine_check_failed":true}')
+  assert.deepStrictEqual(status, { total: 1, running: 0, problems: 1, strataMissing: false, engineCheckFailed: true })
 })
 
 test("the service reports the change count before falling back to the Strata setup hint", () => {

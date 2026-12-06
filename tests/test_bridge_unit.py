@@ -19,6 +19,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import support
 from support import BIG, BRIDGE, RID, InProcessBridge, digest, free_port, load_bridge
 
 # What `omarchy models profile` prints for one NVIDIA card, kept here so a manifest can be built without a GPU.
@@ -28,6 +29,50 @@ PROFILE = {
             "unified": False, "memory_gib": 6.0, "max_memory_gib": 6.0, "vram_class": 8, "compute_cap": "8.9",
             "nvidia_index": "0", "nvidia_uuid": "GPU-00000000-0000-0000-0000-000000000000", "sysfs": ""}],
 }
+
+
+class RequireGPU(unittest.TestCase):
+  def setUp(self):
+    self.argv = ["omarchy-local-ai", "profile"]
+    state = mock.patch.multiple(support, ENGINE=self.argv[0], _gpu=[])
+    runner = mock.patch.object(support.subprocess, "run")
+    state.start()
+    self.addCleanup(state.stop)
+    self.run_profile = runner.start()
+    self.addCleanup(runner.stop)
+
+  def test_missing_engine_skips_without_probing(self):
+    with mock.patch.object(support, "ENGINE", None), self.assertRaises(unittest.SkipTest):
+      support.require_gpu()
+    self.run_profile.assert_not_called()
+
+  def test_failed_probe_is_visible_and_retried(self):
+    self.run_profile.return_value = subprocess.CompletedProcess(self.argv, 1, '{"gpus":[]}', "probe failed")
+    with self.assertRaisesRegex(RuntimeError, "status 1: probe failed"):
+      support.require_gpu()
+    self.run_profile.side_effect = subprocess.TimeoutExpired(self.argv, 60)
+    with self.assertRaises(subprocess.TimeoutExpired):
+      support.require_gpu()
+    self.run_profile.side_effect = None
+    self.run_profile.return_value = subprocess.CompletedProcess(self.argv, 0, "not JSON")
+    with self.assertRaises(json.JSONDecodeError):
+      support.require_gpu()
+    for stdout in ("[]", "{}", '{"gpus":{}}', '{"gpus":[null]}', '{"gpus":[{}]}', '{"gpus":[{"family":true}]}'):
+      self.run_profile.return_value = subprocess.CompletedProcess(self.argv, 0, stdout)
+      with self.subTest(stdout=stdout), self.assertRaisesRegex(ValueError, "omarchy-local-ai profile"):
+        support.require_gpu()
+    self.run_profile.reset_mock()
+    self.run_profile.return_value = subprocess.CompletedProcess(self.argv, 0, json.dumps(PROFILE))
+    support.require_gpu()
+    support.require_gpu()
+    self.run_profile.assert_called_once()
+
+  def test_successful_probe_without_gpu_skips_and_is_cached(self):
+    self.run_profile.return_value = subprocess.CompletedProcess(self.argv, 0, '{"gpus":[]}')
+    for _ in range(2):
+      with self.assertRaisesRegex(unittest.SkipTest, "no supported GPU"):
+        support.require_gpu()
+    self.run_profile.assert_called_once()
 
 
 class ManifestGuard(InProcessBridge):

@@ -11,7 +11,7 @@ Issue #12。**このファイルは下書きである。upstream への投稿（
 | `omarchy-local-ai`（エンジン） | 0.22.0-1（パッケージ）。`agent_local.py` の SHA-256 先頭 12 桁は `94d9fadcb6a7` | 読み取りのみ。場所は `/usr/bin/omarchy-local-ai` が読み込む `/usr/share/omarchy-local-ai/agent_local.py` |
 | `omarchy-local-ai`（upstream） | 最新リリース v0.23.1、`master` は `41eac4a`（2026-12-06 に確認） | 下の「事実確認」で引く関数は、インストール済みの版と `master` で本体が同一だった（関数ごとにソースを比較） |
 | Omarchy | 4.6.0-1 | 本体のシェルプラグイン（`/usr/share/omarchy/shell/plugins/`）を読み取りのみ |
-| Strata | 調査を始めた時点では未インストールで、公開ドキュメントを `main`（`209be8e`）で読んだ。最新リリースは 0.2.28。その後、0.2.28（build 0.1.75.2）がインストールされた | インストール後に確かめたのは #8 の優先順位 1 点だけ（一時 HOME、`--engine mock`）。それ以外の Strata の記述は、公開ドキュメントを読んだ結果 |
+| Strata | 調査を始めた時点では未インストールで、公開ドキュメントを `main`（`209be8e`）で読んだ。最新リリースは 0.2.28。その後、この機械に 0.2.28（build 0.1.75.2）が入っているのを見つけた。この作業では導入していない（導入した人は分かっていない） | インストール後に確かめたのは #8 の優先順位 1 点だけ（一時 HOME、`--engine mock`）。それ以外の Strata の記述は、公開ドキュメントを読んだ結果 |
 | Podman | 6.2.1（インストール済み） | 再現は偽の `podman` で行った。`podman rmi ""` だけは、一時 HOME と一時の `XDG_RUNTIME_DIR` を指定して実物でも実行した（#3） |
 | Tailscale | 実物は使っていない | 再現はすべて `tests/fakebin` の偽物で行った。Tailscale 自体の挙動は未確認 |
 | GPU | この機械には NVIDIA GPU が 1 台ある（サンドボックス外の `omarchy-local-ai profile` で `gpus` が 1 件、`nvidia-smi -L` でも 1 台）。作業に使ったサンドボックスの中では `profile` の `gpus` が空で、`nvidia-smi` も失敗した | 再現はサンドボックス内で行ったので GPU が見えない前提になる。再現用の manifest は `"gpu": "cpu"` にし、実際の GPU での起動は試していない |
@@ -473,7 +473,7 @@ $engine status --write; python3 -c "import json,os;print(list(json.load(open(os.
 
 ### 事実確認
 
-調査の時点では Strata が未インストールで、公開ドキュメント（`main`、`209be8e`、最新リリース 0.2.28）を読んだ。その後 0.2.28 がインストールされたので、優先順位（下の 2 点目）だけ一時 HOME で確かめた。それ以外は文書を読んだだけで、実機では確かめていない。
+調査の時点では Strata が未インストールで、公開ドキュメント（`main`、`209be8e`、最新リリース 0.2.28）を読んだ。その後、この機械に 0.2.28 が入っているのを見つけた（この作業では導入していない）。入っていたものを使い、優先順位（下の 2 点目）だけ一時 HOME で確かめた。それ以外は文書を読んだだけで、実機では確かめていない。
 
 - 環境変数の key は**文書化されている**。`docs/DETAILS.md` に「`STRATA_API_KEY` sets one too」（複数 key の説明の一文）がある。ブリッジはこれを使い、派生した run config から `api_key` と `api_keys` を取り除いている。
 - launch の run config の場所は、`docs/TERMINAL_LAUNCH.md` が「`launch/<name>.json` in the state folder」と書く。ブリッジは Linux の `~/.local/state/strata/launch/<slug>.json` を読んでいるが、このパス自体は文書では確認できなかった（Strata のドキュメントとコードで `state/strata/launch` を検索して当たらなかった）。

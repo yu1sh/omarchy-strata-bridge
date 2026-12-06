@@ -260,6 +260,10 @@ Nothing has been posted; posting needs the owner's approval.
 - Do not delete `/local-ai/*` serve routes the engine did not create (this is why a separate
   publisher cannot work today).
 
+## サポートと変更履歴
+
+対応環境と報告先は[サポートガイド](docs/support.md)を参照してください。[コントリビューションガイド](CONTRIBUTING.md) · [変更履歴](CHANGELOG.md)
+
 ## License
 
 [Mozilla Public License 2.0](LICENSE) (SPDX: `MPL-2.0`). The `LICENSE` file at the root applies to

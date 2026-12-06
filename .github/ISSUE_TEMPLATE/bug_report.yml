@@ -1,0 +1,47 @@
+name: バグ報告
+description: Strata Bridge の不具合を報告する
+body:
+  - type: markdown
+    attributes:
+      value: |
+        この Issue は公開されます。脆弱性は [SECURITY.md](https://github.com/yu1sh/omarchy-strata-bridge/blob/HEAD/SECURITY.md) に従って非公開で報告してください。
+  - type: input
+    id: omarchy-version
+    attributes:
+      label: Omarchy のバージョン
+    validations:
+      required: true
+  - type: input
+    id: engine-version
+    attributes:
+      label: omarchy-local-ai のバージョン
+    validations:
+      required: true
+  - type: input
+    id: strata-version
+    attributes:
+      label: Strata のバージョン
+      description: 分かる範囲で Terminal と CLI の両方のバージョンを記入してください。
+    validations:
+      required: true
+  - type: textarea
+    id: commands
+    attributes:
+      label: 再現手順と実行したコマンド
+      description: 鍵・ホスト名・tailnet 名・ユーザー名・ホームの絶対パスは伏せ字にしてください。
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: 実際の出力
+      description: 関連する行だけを貼り、鍵・ホスト名・tailnet 名・ユーザー名・ホームの絶対パスは伏せ字にしてください。出力がなければ「出力なし」と記入してください。
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期待した動作
+    validations:
+      required: true

@@ -10,6 +10,7 @@
 
 - Added a quick start, host requirements, troubleshooting, and a widget preview to the README.
 - Added contributor instructions.
+- Added drafts of the upstream proposals, with fact checks, reproductions and duplicate searches (nothing posted).
 - Issue と PR のテンプレート、サポートガイド、リリースノートの記載手順を追加。
 
 ### Fixed

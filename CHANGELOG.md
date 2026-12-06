@@ -12,6 +12,7 @@
 - Added contributor instructions.
 - Added drafts of the upstream proposals, with fact checks, reproductions and duplicate searches (nothing posted).
 - Issue と PR のテンプレート、サポートガイド、リリースノートの記載手順を追加。
+- バーのウィジェットで、問題があるときはグリフも警告記号に切り替わるようにし（色だけに頼らない）、ボタンにアクセシビリティの名前とロールを設定した。
 
 ### Fixed
 

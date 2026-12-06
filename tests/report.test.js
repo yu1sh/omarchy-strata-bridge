@@ -5,7 +5,7 @@ const fs = require("node:fs")
 const path = require("node:path")
 
 const source = fs.readFileSync(path.join(__dirname, "..", "Report.js"), "utf8").replace(/^\.pragma library\s*$/m, "")
-const Report = new Function(source + "\nreturn { safeText, notificationText, parseSync, parseStatus }")()
+const Report = new Function(source + "\nreturn { safeText, notificationText, glyph, parseSync, parseStatus }")()
 
 test("safeText removes markup, control characters and shortens", () => {
   assert.strictEqual(Report.safeText('<img src="https://example.invalid/tracker"> hi\u0000\u001b[31m'), "img src=\"https://example.invalid/tracker\" hi [31m")
@@ -90,6 +90,38 @@ test("the widget tooltip distinguishes engine availability from compatibility", 
   assert.strictEqual(render({ models: [], engine: false, strata: false }), "strata.missing\nengine.missing")
   assert.strictEqual(render({ models: [{}], engine: true, engine_check_failed: true, problems: ["details"] }),
     "tooltip.models 1 · tooltip.running 0 · tooltip.problems 1\nengine.checkFailed")
+})
+
+test("the bar glyph changes when there is a problem, not only its color", () => {
+  const widget = fs.readFileSync(path.join(__dirname, "..", "BarWidget.qml"), "utf8")
+  const [idle, urgent] = [Report.glyph(0), Report.glyph(1)]
+
+  assert.notStrictEqual(idle, urgent)
+  assert.strictEqual(Report.glyph(5), urgent)
+  // WidgetButton paints a single private-use icon through its icon path, so both must stay one code point.
+  for (const glyph of [idle, urgent]) assert.strictEqual(Array.from(glyph).length, 1)
+  assert.match(widget, /text: Report\.glyph\(root\.problems\)\n\s+active: root\.problems > 0/)
+})
+
+test("the widget button is an accessible button named by the translated tooltip", () => {
+  const widget = fs.readFileSync(path.join(__dirname, "..", "BarWidget.qml"), "utf8")
+  const [, button] = widget.match(/Ui\.WidgetButton \{([\s\S]*?)^  \}/m)
+
+  assert.match(button, /Accessible\.role: Accessible\.Button/)
+  assert.match(button, /Accessible\.name: tooltipText/)
+})
+
+test("the mouse press and the accessible press action start the same sync", () => {
+  const widget = fs.readFileSync(path.join(__dirname, "..", "BarWidget.qml"), "utf8")
+  const [, body] = widget.match(/function requestSync\(\) \{([\s\S]*?)^  \}/m)
+  const requestSync = new Function("syncProcess", body)
+
+  assert.match(widget, /onPressed: function\(mouseButton\) \{ root\.requestSync\(\) \}/)
+  assert.match(widget, /Accessible\.onPressAction: root\.requestSync\(\)/)
+
+  const syncProcess = { running: false }
+  requestSync(syncProcess)
+  assert.strictEqual(syncProcess.running, true)
 })
 
 test("the service reports the change count before falling back to the Strata setup hint", () => {

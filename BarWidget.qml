@@ -7,7 +7,7 @@ import "Report.js" as Report
 
 // A bar indicator for the Strata models registered as Omarchy local models. It shows the counts
 // strata-bridge reports (never model names or paths, which are other programs' text); clicking asks
-// for a sync; a problem turns it urgent. Nothing runs until the bar loads it or it is clicked.
+// for a sync; a problem turns it urgent and swaps the glyph for a warning sign. Nothing runs until the bar loads it or it is clicked.
 Ui.BarWidget {
   id: root
   moduleName: "yu1sh.strata-bridge"
@@ -33,6 +33,10 @@ Ui.BarWidget {
   function refresh() {
     if (statusProcess.running) root.refreshPending = true
     else statusProcess.running = true
+  }
+
+  function requestSync() {
+    if (!syncProcess.running) syncProcess.running = true
   }
 
   Component.onCompleted: refresh()
@@ -68,8 +72,10 @@ Ui.BarWidget {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: "󰚩"
+    text: Report.glyph(root.problems)
     active: root.problems > 0
+    Accessible.role: Accessible.Button
+    Accessible.name: tooltipText
     tooltipText: {
       if (root.total === 0) {
         var hint = root.strataMissing ? strings.t("strata.missing") : strings.t("tooltip.none")
@@ -83,8 +89,7 @@ Ui.BarWidget {
       if (root.strataMissing) counts += "\n" + strings.t("strata.missing")
       return counts
     }
-    onPressed: function(mouseButton) {
-      if (!syncProcess.running) syncProcess.running = true
-    }
+    onPressed: function(mouseButton) { root.requestSync() }
+    Accessible.onPressAction: root.requestSync()
   }
 }

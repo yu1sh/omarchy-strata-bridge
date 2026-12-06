@@ -64,6 +64,8 @@ You can also run the helper by its full path.
 
 ![Strata Bridge widget preview in Tokyo Night with warnings](docs/images/widget-preview.png)
 
+Right-click the bar widget to open the [read-only Strata dashboard](docs/dashboard.md).
+
 ### 2. Add and start a model
 
     strata-bridge add /path/to/strata-run-config.json

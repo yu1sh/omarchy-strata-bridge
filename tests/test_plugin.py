@@ -49,15 +49,17 @@ class Plugin(unittest.TestCase):
   def test_every_string_used_in_qml_is_in_the_catalog(self):
     en = json.load(open(os.path.join(ROOT, "i18n", "en.json")))
     used = set()
-    for name in ("Service.qml", "BarWidget.qml"):
-      used |= set(re.findall(r'strings\.tn?\("([^"]+)"', open(os.path.join(ROOT, name)).read()))
+    for name in ("Service.qml", "BarWidget.qml", "Panel.qml"):
+      with open(os.path.join(ROOT, name)) as handle:
+        used |= set(re.findall(r'strings\.tn?\("([^"]+)"', handle.read()))
     self.assertTrue(used)
     self.assertEqual(sorted(used - set(en)), [])
     self.assertEqual(sorted(set(en) - used), [], "no unused strings")
 
   def test_no_text_item_binds_data_without_plain_text(self):
-    for name in ("Service.qml", "BarWidget.qml"):
-      source = open(os.path.join(ROOT, name)).read()
+    for name in ("Service.qml", "BarWidget.qml", "Panel.qml"):
+      with open(os.path.join(ROOT, name)) as handle:
+        source = handle.read()
       for block in re.findall(r"\bText\s*\{[^}]*\}", source):
         self.assertIn("textFormat: Text.PlainText", block, name)
     # Notification text is sanitized before it is protected from option parsing.

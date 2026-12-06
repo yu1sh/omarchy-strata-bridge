@@ -21,6 +21,7 @@ Ui.BarWidget {
   property bool engineMissing: false
   property bool engineCheckFailed: false
   property bool refreshPending: false
+  property bool dashboardOpen: false
 
   readonly property string bridge: String(Qt.resolvedUrl("bin/strata-bridge")).replace(/^file:\/\//, "")
 
@@ -38,6 +39,8 @@ Ui.BarWidget {
   function requestSync() {
     if (!syncProcess.running) syncProcess.running = true
   }
+
+  function close() { dashboardOpen = false }
 
   Component.onCompleted: refresh()
 
@@ -89,7 +92,25 @@ Ui.BarWidget {
       if (root.strataMissing) counts += "\n" + strings.t("strata.missing")
       return counts
     }
-    onPressed: function(mouseButton) { root.requestSync() }
+    onPressed: function(mouseButton) {
+      if (mouseButton === Qt.RightButton && root.bar) root.dashboardOpen = !root.dashboardOpen
+      else root.requestSync()
+    }
     Accessible.onPressAction: root.requestSync()
+  }
+
+  Ui.PopupCard {
+    id: dashboardPopup
+    anchorItem: root
+    bar: root.bar
+    owner: root
+    open: root.dashboardOpen
+    contentWidth: fittedContentWidth(Commons.Style.space(440))
+    contentHeight: fittedContentHeight(Commons.Style.space(360))
+
+    Panel {
+      anchors.fill: parent
+      opened: dashboardPopup.open
+    }
   }
 }

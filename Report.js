@@ -60,3 +60,39 @@ function parseStatus(text) {
     return null
   }
 }
+
+function parseDashboard(text) {
+  if (typeof text !== "string" || text.length > 1048576) return null
+  var status
+  try {
+    status = JSON.parse(text)
+  } catch (e) {
+    return null
+  }
+  if (!status || !Array.isArray(status.models)) return null
+
+  var warnings = []
+  if (status.strata === false) warnings.push("strataMissing")
+  if (status.engine === false) warnings.push("engineMissing")
+  if (status.engine_check_failed === true) warnings.push("engineCheckFailed")
+
+  var units = ["active", "activating", "deactivating", "inactive", "failed"]
+  var rows = []
+  for (var i = 0; i < status.models.length; i++) {
+    var model = status.models[i]
+    if (!model || typeof model.id !== "string") return null
+    // Redact token-shaped text before cleanup or truncation can split it.
+    var name = safeText(model.id.replace(/sk-[\w-]+|[A-Za-z0-9_-]{43,}/gi, ""), 100)
+    var port = Number.isInteger(model.port) && model.port >= 1024 && model.port <= 65535 ? model.port : null
+    var state = model.removed === true ? "removed" : units.indexOf(model.unit) >= 0 ? model.unit : "unknown"
+    var problems = []
+    // The raw problem strings can include paths or credentials. Use their structured causes.
+    if (model.id.endsWith("\n")) problems.push("legacyId")
+    if (model.removed !== true && (model.manifest !== true || model.unit_file !== true || port === null))
+      problems.push("incomplete")
+    if (model.source_exists === false) problems.push("sourceMissing")
+    rows.push({ name: name, state: state, endpoint: port === null ? "" : "http://127.0.0.1:" + port,
+      shared: model.shared === true, problems: problems })
+  }
+  return { rows: rows, warnings: warnings }
+}

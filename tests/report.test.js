@@ -5,7 +5,7 @@ const fs = require("node:fs")
 const path = require("node:path")
 
 const source = fs.readFileSync(path.join(__dirname, "..", "Report.js"), "utf8").replace(/^\.pragma library\s*$/m, "")
-const Report = new Function(source + "\nreturn { safeText, notificationText, glyph, parseSync, parseStatus }")()
+const Report = new Function(source + "\nreturn { safeText, notificationText, glyph, parseSync, parseStatus, parseDashboard }")()
 
 test("safeText removes markup, control characters and shortens", () => {
   assert.strictEqual(Report.safeText('<img src="https://example.invalid/tracker"> hi\u0000\u001b[31m'), "img src=\"https://example.invalid/tracker\" hi [31m")
@@ -77,6 +77,61 @@ test("parseStatus exposes a failed engine check through the existing problem cou
   assert.deepStrictEqual(status, { total: 1, running: 0, problems: 1, strataMissing: false, engineMissing: false, engineCheckFailed: true })
 })
 
+test("parseDashboard projects model states, loopback endpoints, sharing and structured warnings", () => {
+  const status = {
+    models: [
+      { id: "strata-ready", unit: "active", port: 12001, shared: true, manifest: true, unit_file: true, source_exists: true },
+      { id: "strata-broken", unit: "failed", port: null, source_exists: false },
+      { id: "strata-old\n", unit: "unknown", removed: true }
+    ],
+    strata: false, engine: false, engine_check_failed: true
+  }
+  assert.deepStrictEqual(Report.parseDashboard(JSON.stringify(status)), {
+    rows: [
+      { name: "strata-ready", state: "active", endpoint: "http://127.0.0.1:12001", shared: true, problems: [] },
+      { name: "strata-broken", state: "failed", endpoint: "", shared: false, problems: ["incomplete", "sourceMissing"] },
+      { name: "strata-old", state: "removed", endpoint: "", shared: false, problems: ["legacyId"] }
+    ],
+    warnings: ["strataMissing", "engineMissing", "engineCheckFailed"]
+  })
+})
+
+test("parseDashboard accepts zero registrations", () => {
+  assert.deepStrictEqual(Report.parseDashboard('{"models":[]}'), { rows: [], warnings: [] })
+})
+
+test("parseDashboard rejects broken and oversized status payloads", () => {
+  for (const text of ["{", "null", "{}", '{"models":[null]}', '{"models":[{}]}', " ".repeat(1048577)])
+    assert.strictEqual(Report.parseDashboard(text), null)
+})
+
+test("parseDashboard cleans display names and validates the endpoint port", () => {
+  const status = { models: [{ id: "\u0000 <a>&b\u001b ", unit: "mystery", port: "12001", shared: "true" }] }
+  const { rows: [row] } = Report.parseDashboard(JSON.stringify(status))
+  assert.strictEqual(row.name, "a b")
+  assert.strictEqual(row.state, "unknown")
+  assert.strictEqual(row.endpoint, "")
+  assert.strictEqual(row.shared, false)
+})
+
+test("parseDashboard removes credential-shaped names and discards sensitive fields", () => {
+  const secret = "sk-" + "x".repeat(24)
+  const bridgeToken = "y".repeat(43)
+  const status = {
+    problems: [secret, bridgeToken],
+    engine_check_failed: true,
+    models: [
+      { id: "demo " + secret, name: secret, source: secret, unit: secret, port: bridgeToken, error: secret },
+      { id: "demo " + bridgeToken, credential: bridgeToken }
+    ]
+  }
+  const dashboard = Report.parseDashboard(JSON.stringify(status))
+  assert.deepStrictEqual(dashboard.rows.map(row => row.name), ["demo", "demo"])
+  assert.deepStrictEqual(dashboard.warnings, ["engineCheckFailed"])
+  assert.ok(!JSON.stringify(dashboard).includes(secret))
+  assert.ok(!JSON.stringify(dashboard).includes(bridgeToken))
+})
+
 test("the widget tooltip distinguishes engine availability from compatibility", () => {
   const widget = fs.readFileSync(path.join(__dirname, "..", "BarWidget.qml"), "utf8")
   const [, binding] = widget.match(/tooltipText: \{([\s\S]*?)^    \}/m)
@@ -116,11 +171,27 @@ test("the mouse press and the accessible press action start the same sync", () =
   const [, body] = widget.match(/function requestSync\(\) \{([\s\S]*?)^  \}/m)
   const requestSync = new Function("syncProcess", body)
 
-  assert.match(widget, /onPressed: function\(mouseButton\) \{ root\.requestSync\(\) \}/)
+  const [, press] = widget.match(/onPressed: function\(mouseButton\) \{([\s\S]*?)^    \}/m)
   assert.match(widget, /Accessible\.onPressAction: root\.requestSync\(\)/)
 
   const syncProcess = { running: false }
   requestSync(syncProcess)
+  assert.strictEqual(syncProcess.running, true)
+
+  const onPressed = new Function("mouseButton", "root", "Qt", press)
+  const Qt = { LeftButton: 1, RightButton: 2, MiddleButton: 4 }
+  const root = { bar: {}, dashboardOpen: false, requestSync: () => requestSync(syncProcess) }
+  syncProcess.running = false
+  onPressed(Qt.LeftButton, root, Qt)
+  assert.strictEqual(syncProcess.running, true)
+  assert.strictEqual(root.dashboardOpen, false)
+  syncProcess.running = false
+  onPressed(Qt.RightButton, root, Qt)
+  assert.strictEqual(root.dashboardOpen, true)
+  assert.strictEqual(syncProcess.running, false)
+  onPressed(Qt.RightButton, root, Qt)
+  assert.strictEqual(root.dashboardOpen, false)
+  onPressed(Qt.MiddleButton, root, Qt)
   assert.strictEqual(syncProcess.running, true)
 })
 

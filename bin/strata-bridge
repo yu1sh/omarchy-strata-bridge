@@ -15,7 +15,7 @@ per model, the run config the unit serves.
 
 Commands: add, sync, list, status, discover, forget; install-hook / remove-hook for the
 post-update hook (~/.config/omarchy/hooks/post-update.d/50-strata-bridge), which re-runs
-`sync` after `omarchy update` and never fails the update; uninstall, which takes away
+`sync` after `omarchy update` and never fails the update (`sync` itself brings an installed hook up to date); uninstall, which takes away
 everything above (Strata, its models and its presets stay). `run`, `wait-ready` and `hook`
 are the unit's own: it starts Strata, waits until the server refuses a request without the
 key, and tells the engine about starts and stops.
@@ -773,6 +773,11 @@ def sync(dry_run=False):
   ports_ready = True
   with registry_lock():
     registry = load_registry()
+    try:
+      if refresh_hook(dry_run):
+        report["notes"].append("hook: brought up to date")
+    except OSError as error:
+      report["warnings"].append(f"hook: {error}")
     if registry["models"] and not dry_run:
       try:
         ensure_key()  # made here, before any unit can start, so run and wait-ready always read the same one
@@ -1005,7 +1010,8 @@ def hook_text():
     "# Removed by `strata-bridge uninstall` or `strata-bridge remove-hook`.",
     f"helper={shlex.quote(self_path())}",
     '[ -x "$helper" ] || exit 0',
-    f'timeout {HOOK_TIMEOUT} "$helper" sync --quiet </dev/null || true',
+    # --foreground keeps Ctrl-C working; -k ends a helper that ignores SIGTERM.
+    f'timeout --foreground -k 5 {HOOK_TIMEOUT} "$helper" sync --quiet </dev/null || true',
     "exit 0",
     "",
   ])
@@ -1013,6 +1019,20 @@ def hook_text():
 
 def read_hook():
   return read_owned(hook_path(), lambda text: text.split("\n", 2)[:2] == ["#!/bin/bash", HOOK_MARK])
+
+
+def refresh_hook(dry_run=False):
+  """Bring a hook this bridge installed up to date (a version that predates the timeout, or a moved checkout).
+  A hook that isn't there, or isn't ours, is left alone. Returns True when it was out of date."""
+  try:
+    current = read_hook()
+  except BridgeError:
+    return False
+  if current is None or current == hook_text():
+    return False
+  if not dry_run:
+    write_atomic(hook_path(), hook_text(), mode=0o755)
+  return True
 
 
 def cmd_install_hook(args):

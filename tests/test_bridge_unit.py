@@ -11,6 +11,7 @@ import http.server
 import io
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -496,7 +497,7 @@ class RunCommand(InProcessBridge):
   def fake_strata(self, name="strata"):
     path = Path(self.sbx.home, name)
     record = Path(self.sbx.home, f"{name}.argv")
-    path.write_text(f'#!/bin/sh\nprintf \'%s\\n\' "$@" > {record}\n')
+    path.write_text(f'#!/bin/sh\nprintf \'%s\\n\' "$@" > {shlex.quote(str(record))}\n')
     path.chmod(0o755)
     return path, record
 
@@ -569,24 +570,77 @@ class PostUpdateHook(InProcessBridge):
     Path(self.sbx.env["PATH"]).mkdir()
     self.assertEqual(self.sbx.run(["/bin/bash", hook]).returncode, 0)
 
-  def test_hook_stops_waiting_for_a_helper_that_hangs(self):
+  def test_hook_stops_waiting_for_a_helper_that_hangs_or_ignores_sigterm(self):
     helper, hook = self.install_from_a_copy()
     text = Path(hook).read_text()
-    self.assertIn(f"timeout {self.bridge.HOOK_TIMEOUT} ", text)
-    Path(hook).write_text(text.replace(f"timeout {self.bridge.HOOK_TIMEOUT} ", "timeout 1 "))  # not a minute in a test
-    helper.write_text("#!/bin/sh\nexec sleep 300\n")
-    result, seconds = self.run_hook(hook, timeout=30)
-    self.assertEqual(result.returncode, 0, result.stderr)
-    self.assertLess(seconds, 20)
+    command = f"timeout --foreground -k 5 {self.bridge.HOOK_TIMEOUT} "
+    self.assertIn(command, text)
+    Path(hook).write_text(text.replace(command, "timeout --foreground -k 1 1 "))  # not a minute in a test
+    started = Path(self.sbx.home, "started")
+    for name, script in (("hangs", "exec sleep 300"), ("ignores SIGTERM", "trap '' TERM; exec sleep 300")):
+      with self.subTest(name):
+        started.unlink(missing_ok=True)
+        helper.write_text(f"#!/bin/bash\n: > {shlex.quote(str(started))}\n{script}\n")
+        result, seconds = self.run_hook(hook, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(started.exists(), "the helper was started, so the time it was given ran out")
+        self.assertLess(seconds, 10)
 
   def test_hook_runs_a_quiet_sync_through_a_path_with_spaces(self):
     helper, hook = self.install_from_a_copy("a plugin dir")
     self.assertIn("a plugin dir", Path(hook).read_text())
     calls = Path(self.sbx.home, "calls")
-    helper.write_text(f'#!/bin/sh\nprintf \'%s\\n\' "$@" > {calls}\n')
+    helper.write_text(f'#!/bin/sh\nprintf \'%s\\n\' "$@" > {shlex.quote(str(calls))}\n')
     result, _ = self.run_hook(hook)
     self.assertEqual(result.returncode, 0, result.stderr)
     self.assertEqual(calls.read_text().split(), ["sync", "--quiet"])
+
+
+class StaleHook(InProcessBridge):
+  """`sync` replaces a hook of this bridge that is out of date, and only that."""
+
+  OLD = ("#!/bin/bash\n" + "# strata-bridge: after an Omarchy update, check that the Strata models are still registered\n"
+         "# the way the engine expects. Removed by `strata-bridge uninstall` or `strata-bridge remove-hook`.\n"
+         "exec '{helper}' sync --quiet\n")
+
+  def put(self, text):
+    path = Path(self.bridge.hook_path())
+    path.parent.mkdir(parents=True)
+    path.write_text(text)
+    path.chmod(0o755)
+    return path
+
+  def test_stale_hook_of_an_earlier_version_is_replaced_by_sync(self):
+    path = self.put(self.OLD.format(helper=self.bridge.self_path()))
+    report = self.bridge.sync()
+    self.assertEqual(report["notes"], ["hook: brought up to date"])
+    self.assertEqual(path.read_text(), self.bridge.hook_text())
+    self.assertIn("timeout --foreground", path.read_text())
+    self.assertTrue(os.access(path, os.X_OK))
+    self.assertEqual(self.bridge.sync()["notes"], [], "and once is enough")
+
+  def test_stale_hook_is_only_reported_by_a_dry_run(self):
+    text = self.OLD.format(helper=self.bridge.self_path())
+    path = self.put(text)
+    self.assertEqual(self.bridge.sync(dry_run=True)["notes"], ["hook: brought up to date"])
+    self.assertEqual(path.read_text(), text)
+
+  def test_stale_hook_that_is_not_ours_is_left_alone(self):
+    for text in ("#!/bin/bash\necho strata-bridge sync\n", "#!/bin/bash\n# someone else's\nexec strata-bridge sync\n"):
+      with self.subTest(text=text):
+        path = Path(self.bridge.hook_path())
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        self.assertEqual(self.bridge.sync()["notes"], [])
+        self.assertEqual(path.read_text(), text)
+
+  def test_stale_hook_is_not_made_where_none_was_installed(self):
+    self.assertEqual(self.bridge.sync()["notes"], [])
+    self.assertFalse(Path(self.bridge.hook_path()).exists())
+    self.assertEqual(self.bridge.main(["install-hook"]), 0)
+    self.assertEqual(self.bridge.main(["remove-hook"]), 0)
+    self.bridge.sync()
+    self.assertFalse(Path(self.bridge.hook_path()).exists())
 
 
 class Cleanup(InProcessBridge):

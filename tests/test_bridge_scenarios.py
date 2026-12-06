@@ -102,21 +102,19 @@ class RelocatedHelper(MockedEngine):
     self.assertNotIn(old_path, unit.read_text())
     self.assertEqual(new.sync()["changed"], [], "and a second sync has nothing left to do")
 
-  def test_relocated_helper_gets_a_hook_that_points_at_the_new_path_once_install_hook_runs_again(self):
-    # Recorded as it is: `sync` does not rewrite the hook, only `install-hook` does. Until then the hook
-    # names a helper that is gone, and (being best effort) silently does nothing after an update.
+  def test_relocated_helper_gets_a_hook_that_points_at_the_new_path_after_sync(self):
     old = load_bridge(str(self.checkout("old")))
     self.assertEqual(self.cli(old, "install-hook")[0], 0)
     hook, old_path = Path(old.hook_path()), old.self_path()
     shutil.move(os.path.dirname(os.path.dirname(old_path)), os.path.join(self.sbx.home, "new"))
     new = load_bridge(os.path.join(self.sbx.home, "new", "bin", "strata-bridge"))
     self.stub(new)
-    self.assertEqual(new.sync()["errors"], [])
-    self.assertIn(shlex.quote(old_path), hook.read_text())
-    self.assertEqual(self.sbx.run(["bash", str(hook)]).returncode, 0)
-    self.assertEqual(self.cli(new, "install-hook")[0], 0)
+    self.assertEqual(self.sbx.run(["bash", str(hook)]).returncode, 0, "meanwhile the stale hook does nothing, and says nothing")
+    report = new.sync()
+    self.assertEqual((report["errors"], report["notes"]), ([], ["hook: brought up to date"]))
     self.assertEqual(hook.read_text(), new.hook_text())
     self.assertNotIn(old_path, hook.read_text())
+    self.assertIn(shlex.quote(new.self_path()), hook.read_text())
 
 
 class UnitRestartPolicy(InProcessBridge):
@@ -296,9 +294,14 @@ class HomeWithSpace(MockedEngine):
     self.assertEqual(argv.read_text().splitlines()[:3], ["serve", "--profile", bridge.derived_config_path(RID)])
     self.assertEqual(json.loads(Path(bridge.derived_config_path(RID)).read_text())["model_name"], RID)
 
-    # The hook, from the checkout under the spaced HOME.
+    # The hook, from the checkout under the spaced HOME: it must run `sync --quiet` of that very helper.
     self.assertEqual(sbx.run([helper, "install-hook"]).returncode, 0)
+    shutil.copy(helper, Path(sbx.home, "real helper"))
+    calls = Path(sbx.home, "hook.calls")
+    helper.write_text(f'#!/bin/sh\nprintf \'%s\\n\' "$@" > {shlex.quote(str(calls))}\n')
     self.assertEqual(sbx.run(["bash", bridge.hook_path()]).returncode, 0)
+    self.assertEqual(calls.read_text().split(), ["sync", "--quiet"])
+    shutil.copy(Path(sbx.home, "real helper"), helper)
     status = json.loads(sbx.run([helper, "status", "--json"]).stdout)
     self.assertTrue(status["hook"])
     self.assertEqual([row["id"] for row in status["models"]], [RID])

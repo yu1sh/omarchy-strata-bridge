@@ -1,9 +1,12 @@
 """Shared pieces of the bridge tests: what is installed here, the sandbox HOME, and why a test is skipped.
 
-Two kinds of tests use this:
-  * test_bridge_unit.py   needs only Python: it runs anywhere (CI included).
-  * test_bridge_engine.py runs the real omarchy-local-ai engine and Strata's mock engine; whole classes
-    are skipped, with the reason printed, when those are not installed.
+Three kinds of tests use this:
+  * test_bridge_unit.py       needs only Python: it runs anywhere (CI included).
+  * test_bridge_scenarios.py  needs only Python too: add and sync run end to end against a stand-in
+                              engine and machine profile (tests/fakebin/fake-strata stands in for presets).
+  * test_bridge_engine.py     runs the real omarchy-local-ai engine and Strata's mock engine (the Sandbox
+                              hands the bridge a wrapper that adds `--engine mock` to `strata serve`);
+                              whole classes are skipped, with the reason printed, when those are not installed.
 
 To see how the suite behaves without them on a machine that has them, set
 STRATA_BRIDGE_TEST_NO_ENGINE=1 and/or STRATA_BRIDGE_TEST_NO_STRATA=1 (nothing else changes).

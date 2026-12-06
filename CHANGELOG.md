@@ -17,3 +17,4 @@
 ### Fixed
 
 - Corrected the paired model example to use the host-qualified model ID.
+- Hardened the helper: `STRATA_BRIDGE_SERVE_EXTRA` no longer adds arguments to `strata serve`, and the post-update hook now skips a missing helper, times out after 60 seconds and always exits 0 so `omarchy update` is never blocked.

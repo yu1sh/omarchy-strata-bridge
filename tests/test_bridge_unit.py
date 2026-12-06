@@ -2,6 +2,7 @@
 
 They run anywhere, so CI runs them. The tests that need the real omarchy-local-ai engine are in
 test_bridge_engine.py and are skipped (with the reason) where it is not installed.
+Whole-command scenarios against a stand-in engine are in test_bridge_scenarios.py.
 
 Run:  python3 -m unittest discover -s tests -v
 """

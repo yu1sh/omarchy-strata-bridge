@@ -9,8 +9,22 @@ manifest and systemd user unit formats:
   * a user unit     ~/.config/systemd/user/omarchy-agent-local-model-<rid>.service
   * a port row      ~/.local/state/omarchy/agent-local/ports.json   (assigned by the engine)
 
+and keeps its own state under ~/.local/state/omarchy/strata-bridge: the registry of what is
+registered (with the `discover` switch that adds launched Strata presets at every sync) and,
+per model, the run config the unit serves.
+
+Commands: add, sync, list, status, discover, forget; install-hook / remove-hook for the
+post-update hook (~/.config/omarchy/hooks/post-update.d/50-strata-bridge), which re-runs
+`sync` after `omarchy update` and never fails the update; uninstall, which takes away
+everything above (Strata, its models and its presets stay). `run`, `wait-ready` and `hook`
+are the unit's own: it starts Strata, waits until the server refuses a request without the
+key, and tells the engine about starts and stops.
+
 The engine's key lives at ~/.config/omarchy/agent-local/key. The bridge passes it to
 Strata as STRATA_API_KEY and uses it for the loopback readiness check.
+
+STRATA_BRIDGE_ENGINE and STRATA_BRIDGE_STRATA name the engine and Strata executables
+instead of the ones found on PATH. Nothing in the environment adds arguments to Strata.
 
 Python standard library only.
 """
@@ -1090,7 +1104,7 @@ def cmd_status(args):
   return 0
 
 
-# ------------------------------------------------------------------ run, wait-ready, hook (called by the unit)
+# ------------------------------------------------------------------ run, wait-ready, hook started|stopped (called by the unit)
 
 def derive_config(rid, entry, port):
   """The run config this unit serves: the source's, as the model of this id, on loopback, with no

@@ -133,11 +133,15 @@ def require_gpu():
   if ENGINE is None:
     raise unittest.SkipTest("omarchy-local-ai not found")
   if not _gpu:
-    try:
-      profile = json.loads(subprocess.run([ENGINE, "profile"], capture_output=True, text=True, timeout=60).stdout)
-      _gpu.append(any(isinstance(g, dict) and g.get("family") for g in profile.get("gpus", [])))
-    except (OSError, ValueError, subprocess.TimeoutExpired):
-      _gpu.append(False)
+    result = subprocess.run([ENGINE, "profile"], capture_output=True, text=True, timeout=60)
+    if result.returncode != 0:
+      raise RuntimeError(f"`omarchy-local-ai profile` exited with status {result.returncode}: {result.stderr.strip()}")
+    profile = json.loads(result.stdout)
+    if not isinstance(profile, dict) or not isinstance(profile.get("gpus"), list):
+      raise ValueError("`omarchy-local-ai profile` must return an object with a gpus list")
+    if any(not isinstance(gpu, dict) or not isinstance(gpu.get("family"), str) for gpu in profile["gpus"]):
+      raise ValueError("`omarchy-local-ai profile` must return GPU objects with string family fields")
+    _gpu.append(any(gpu["family"] for gpu in profile["gpus"]))
   if not _gpu[0]:
     raise unittest.SkipTest("`omarchy models profile` finds no supported GPU here: tests that build a manifest are skipped")
 

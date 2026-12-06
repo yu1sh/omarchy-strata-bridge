@@ -249,6 +249,9 @@ and check that the icon shows.
 
 ## What to propose upstream
 
+Drafts of these, with the checks made so far, are in [docs/upstream-proposals.md](docs/upstream-proposals.md).
+Nothing has been posted; posting needs the owner's approval.
+
 - A documented extension point in `omarchy-local-ai`: a "foreign runtime" manifest (`runtime`,
   `exec`, `ready`) so a third-party server can be listed, started and shared without hand-writing a
   unit and ports row.

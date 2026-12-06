@@ -25,7 +25,7 @@ Item {
   }
 
   function notify(title, body) {
-    Util.execArgv(["omarchy-notification-send", Report.safeText(title, 80), Report.safeText(body, 200)])
+    Util.execArgv(["omarchy-notification-send", Report.notificationText(title, 80), Report.notificationText(body, 200)])
   }
 
   Timer {

@@ -60,8 +60,8 @@ class Plugin(unittest.TestCase):
       source = open(os.path.join(ROOT, name)).read()
       for block in re.findall(r"\bText\s*\{[^}]*\}", source):
         self.assertIn("textFormat: Text.PlainText", block, name)
-    # The one dynamic sink, the notification, goes through Report.safeText.
-    self.assertIn("Report.safeText(title", open(os.path.join(ROOT, "Service.qml")).read())
+    # Notification text is sanitized before it is protected from option parsing.
+    self.assertIn("Report.notificationText(title", open(os.path.join(ROOT, "Service.qml")).read())
 
   def test_helper_scripts_stay_inside_the_plugin_folder(self):
     self.assertTrue(os.access(os.path.join(ROOT, "bin", "strata-bridge"), os.X_OK))

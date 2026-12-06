@@ -18,6 +18,7 @@ Ui.BarWidget {
   property int running: 0
   property int problems: 0
   property bool strataMissing: false
+  property bool engineMissing: false
   property bool engineCheckFailed: false
   property bool refreshPending: false
 
@@ -47,6 +48,7 @@ Ui.BarWidget {
         root.running = status.running
         root.problems = status.problems
         root.strataMissing = status.strataMissing
+        root.engineMissing = status.engineMissing
         root.engineCheckFailed = status.engineCheckFailed
       }
       if (root.refreshPending) {
@@ -69,8 +71,11 @@ Ui.BarWidget {
     text: "󰚩"
     active: root.problems > 0
     tooltipText: {
-      if (root.total === 0)
-        return root.strataMissing ? strings.t("strata.missing") : strings.t("tooltip.none")
+      if (root.total === 0) {
+        var hint = root.strataMissing ? strings.t("strata.missing") : strings.t("tooltip.none")
+        if (root.engineMissing) hint += "\n" + strings.t("engine.missing")
+        return hint
+      }
       var counts = strings.tn("tooltip.models", root.total).arg(Commons.I18n.formatNumber(root.total))
         + " · " + strings.tn("tooltip.running", root.running).arg(Commons.I18n.formatNumber(root.running))
         + (root.problems > 0 ? " · " + strings.tn("tooltip.problems", root.problems).arg(Commons.I18n.formatNumber(root.problems)) : "")

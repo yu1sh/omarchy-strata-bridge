@@ -35,6 +35,10 @@ Ui.BarWidget {
     else statusProcess.running = true
   }
 
+  function requestSync() {
+    if (!syncProcess.running) syncProcess.running = true
+  }
+
   Component.onCompleted: refresh()
 
   Process {
@@ -85,8 +89,7 @@ Ui.BarWidget {
       if (root.strataMissing) counts += "\n" + strings.t("strata.missing")
       return counts
     }
-    onPressed: function(mouseButton) {
-      if (!syncProcess.running) syncProcess.running = true
-    }
+    onPressed: function(mouseButton) { root.requestSync() }
+    Accessible.onPressAction: root.requestSync()
   }
 }

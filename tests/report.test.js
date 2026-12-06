@@ -111,6 +111,19 @@ test("the widget button is an accessible button named by the translated tooltip"
   assert.match(button, /Accessible\.name: tooltipText/)
 })
 
+test("the mouse press and the accessible press action start the same sync", () => {
+  const widget = fs.readFileSync(path.join(__dirname, "..", "BarWidget.qml"), "utf8")
+  const [, body] = widget.match(/function requestSync\(\) \{([\s\S]*?)^  \}/m)
+  const requestSync = new Function("syncProcess", body)
+
+  assert.match(widget, /onPressed: function\(mouseButton\) \{ root\.requestSync\(\) \}/)
+  assert.match(widget, /Accessible\.onPressAction: root\.requestSync\(\)/)
+
+  const syncProcess = { running: false }
+  requestSync(syncProcess)
+  assert.strictEqual(syncProcess.running, true)
+})
+
 test("the service reports the change count before falling back to the Strata setup hint", () => {
   const service = fs.readFileSync(path.join(__dirname, "..", "Service.qml"), "utf8")
   const [, handler] = service.match(/onExited: function\(exitCode\) \{([\s\S]*?)^    \}/m)

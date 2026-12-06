@@ -16,6 +16,10 @@ For each Strata model you register, `strata-bridge` writes the three small thing
 The unit runs `strata serve` on `127.0.0.1` only. The engine's share proxy (which `omarchy models
 share` publishes over Tailscale) forwards requests untouched, so Strata itself enforces the API key.
 
+Strata Bridge is an independent plugin for Omarchy and Strata. See
+[Security](SECURITY.md) and the [interoperability review](docs/interop.md) for sharing behavior
+and potential conflicts with other local-model tools.
+
 ## What is in the folder
 
 - `bin/strata-bridge` - the helper (python3, standard library only).
@@ -24,7 +28,18 @@ share` publishes over Tailscale) forwards requests untouched, so Strata itself e
 - `Report.js`, `i18n/en.json`, `i18n/ja.json` - helpers and strings for the QML.
 - `tests/` - the test suite (see "Tests").
 
-## Install and enable
+## Host requirements
+
+| Required on | Components |
+| --- | --- |
+| Model host | Omarchy with its packaged `omarchy-local-ai` engine, Python 3.8+, a systemd user session, and the Strata CLI with a trusted run config or launch preset. The engine uses Podman for its own secret management. The selected model must fit the host's available memory. |
+| Model host and client for sharing | Both machines need tailnet access. The host needs Tailscale Serve enabled and SSH access to the account that shared the model. The client needs Omarchy's `models pair` command. |
+
+See [Compatibility](#compatibility) for the versions and checks recorded here.
+
+## Quick start
+
+### 1. Install and enable
 
 On Omarchy 4.6.0, install and enable the plugin from GitHub:
 
@@ -46,6 +61,30 @@ points to an old checkout or is dangling, remove that symlink before recreating 
     ln -s "$HOME/.config/omarchy/plugins/yu1sh.strata-bridge/bin/strata-bridge" "$HOME/.local/bin/strata-bridge"
 
 You can also run the helper by its full path.
+
+![Strata Bridge widget preview in Tokyo Night with warnings](docs/images/widget-preview.png)
+
+### 2. Add and start a model
+
+    strata-bridge add /path/to/strata-run-config.json
+    omarchy models start strata-id
+
+Replace `strata-id` with the registered model ID shown by `strata-bridge list`. See
+[Register models](#register-models) for presets and other options.
+
+### 3. Share and pair
+
+On the model host:
+
+    omarchy models share strata-id
+
+On the other Omarchy machine, replace `host` with the model host's Tailscale name:
+
+    omarchy models pair host
+    omarchy agent --local-model host/strata-id
+
+If the host uses a different login name, run `omarchy models pair user@host`. Use the short host
+name shown by pairing and the same model ID in the share and agent commands.
 
 ## Update
 
@@ -83,7 +122,16 @@ Then use it like any other model:
     omarchy models share strata-<id>      # publish it over Tailscale
     omarchy models stop strata-<id>
 
-On another machine: `omarchy models pair <this-pc>` and `omarchy agent --local-model <id>`.
+## Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| Share is unreachable | On the model host, run `tailscale serve status` and check for the HTTPS route under `/local-ai/strata-id`. If `omarchy models share strata-id` reports that Serve did not answer, check that Tailscale is running and ask your tailnet administrator to enable Serve for the host. If the route is present, check that the client can reach the host and that tailnet access rules allow it. |
+| Pair fails over SSH | Check `ssh user@host` from the client. On `Permission denied (publickey)`, verify the host account and its authorized SSH key. If the connection is refused, check that the host's SSH server is running. |
+| Start is refused for insufficient VRAM | Stop another model using the GPU if you can, then retry. Before the first successful start, the engine uses the configured or estimated peak memory. |
+| Model is shared but unavailable | Run `omarchy models status` on the host and start the model if it is stopped. If it fails to start, check `journalctl --user -u omarchy-agent-local-model-strata-id.service` on the host. |
+
+Replace `host` and `strata-id` with your host name and model ID.
 
 ## How the API key is handled
 
@@ -92,16 +140,15 @@ On another machine: `omarchy models pair <this-pc>` and `omarchy agent --local-m
 - strata-bridge never prints or logs it, and never writes it into a manifest, a unit, a run config or
   the registry.
 - The unit's `ExecStart` is `strata-bridge run <id>`, which reads the key file and hands it to
-  `strata serve` as the environment variable `STRATA_API_KEY`, then `exec`s. The key therefore exists
-  only in that process's environment.
+  `strata serve` as the environment variable `STRATA_API_KEY`, then `exec`s. Treat the process
+  environment as sensitive.
 - The run config Strata serves is a derived copy under
   `~/.local/state/omarchy/strata-bridge/configs/<id>.json` (mode 0600) with host `127.0.0.1`, the
   port from `ports.json`, `model_name` set to the model id, and any `api_key`/`api_keys` removed. Your
   source run config is never edited.
 - After every start `strata-bridge wait-ready` checks the server: 401/403 without the key, 200 with
-  it, and the model id listed in `/v1/models`. A server that does not enforce the key is refused
-  (the unit fails), so a model is never shared open. The engine repeats its own check on the first
-  start (`unchecked` manifest flag).
+  it, and the model ID listed in `/v1/models`. Failure of this check fails the unit's start. The
+  engine repeats its own pre-use check on the first start (`unchecked` in the manifest).
 
 ## Uninstall
 
@@ -157,8 +204,9 @@ the tests below and record the versions and results here.
 - The engine can refuse to start a Strata model if another model leaves too little available memory.
 - `omarchy models update`/`remove` knows nothing about Strata's files; `remove` only drops the
   manifest and unit (Strata's model files are never deleted).
-- A pair partner sees the model by its id; Strata's own `/`, `/web/` and `/health` endpoints are not
-  authenticated by Strata, but the share proxy only forwards `/<id>/v1/*`.
+- Sharing uses Tailscale Serve and tailnet access rules. The share proxy also forwards Strata's
+  unauthenticated UI and health endpoints. Only allow access from peers you trust with that
+  information. See the [threat model](docs/threat-model.md) for the exposure and SSH trust boundaries.
 - Real model start through `omarchy models start` and share/pair over Tailscale still need a hardware
   smoke test. The integration tests exercise these paths with stand-ins.
 

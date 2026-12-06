@@ -145,7 +145,8 @@ default). `strata-bridge forget <id>` removes one model's unit, manifest and por
 
 The bridge looks for `omarchy-local-ai` on `PATH`, then in `/usr/bin`, and for `strata` in
 `~/.local/bin`, then on `PATH`. Set `STRATA_BRIDGE_ENGINE` or `STRATA_BRIDGE_STRATA` to an absolute
-executable path to override lookup. A systemd user unit uses its own process environment.
+executable path to override lookup. These variables select the executable only. The bridge
+builds the `strata serve` arguments without appending arguments from the environment.
 
 Then use it like any other model:
 

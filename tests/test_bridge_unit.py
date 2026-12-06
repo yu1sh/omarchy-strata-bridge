@@ -749,6 +749,7 @@ class ServerCheck(unittest.TestCase):
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    self.addCleanup(server.server_close)
     self.addCleanup(server.shutdown)
     return server.server_port, key
 

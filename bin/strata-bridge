@@ -1140,6 +1140,7 @@ def http_code(port, key=None, timeout=4):
     with opener.open(request, timeout=timeout) as response:
       return response.status, response.read(1 << 20)
   except urllib.error.HTTPError as error:
+    error.close()
     return error.code, b""
   except (urllib.error.URLError, OSError, TimeoutError):
     return 0, b""

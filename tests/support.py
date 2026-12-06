@@ -21,10 +21,7 @@ import socket
 import subprocess
 import tempfile
 import unittest
-import warnings
 from typing import List
-
-warnings.simplefilter("ignore", ResourceWarning)
 
 
 def switched_on(name):
@@ -45,6 +42,16 @@ def free_port():
   with socket.socket() as s:
     s.bind(("127.0.0.1", 0))
     return s.getsockname()[1]
+
+
+def read_file(path, mode="r"):
+  with open(path, mode) as handle:
+    return handle.read()
+
+
+def load_json(path):
+  with open(path) as handle:
+    return json.load(handle)
 
 
 def digest(text):

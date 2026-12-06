@@ -17,7 +17,7 @@ Reviewed on 2026-12-06 at commit `5eacfec` with Omarchy 4.6.0, Qt Base and Decla
 | Tokyo Night | English | Registered models with problems, missing Strata and failed engine check | `total=3 running=0 problems=2 strataMissing=true engineCheckFailed=true` |
 | Tokyo Night | English | Zero models with an engine problem | `problems=1` |
 
-[Widget preview](images/widget-preview.png) is the actual Tokyo Night urgent capture from the fifth row. It contains only the 240 × 68 preview strip. The robot glyph was visible, and the Tokyo Night urgent and default captures showed different glyph colors. Every strip used the same `#16161e` preview background, including the two light palettes. Full light-theme rendering, live bar contrast and tooltip layout remain unverified. The CLI preview lacks the live bar host that supplies tooltip display and contextual colors.
+[Widget preview](images/widget-preview.png) is the actual Tokyo Night urgent capture from the fifth row, retaken after the glyph change below with the same overrides. It contains only the 240 × 68 preview strip, now showing the warning glyph in the urgent color. Every strip used the same `#16161e` preview background, including the two light palettes. Full light-theme rendering, live bar contrast and tooltip layout remain unverified. The CLI preview lacks the live bar host that supplies tooltip display and contextual colors.
 
 ## Text and localization
 
@@ -33,9 +33,28 @@ An isolated 16-second Quickshell run loaded both real QML entry points against a
 
 ## Accessibility and packaging
 
-- The zero-model tooltip now adds a localized hint when the packaged engine is missing, including when Strata is also missing. The engine compatibility check retains its separate hint. A Node regression exercises the tooltip binding for these states. The issue count and refresh triggers are unchanged. Idle and urgent use the same glyph, so the bar's persistent problem cue is color alone.
-- The installed `WidgetButton` uses pointer hover and clicks. Neither the plugin nor that button declares a tab stop, keyboard activation handler, or accessible name or role for the control. Keyboard and assistive-technology interaction on a live bar were unverified.
+- The zero-model tooltip now adds a localized hint when the packaged engine is missing, including when Strata is also missing. The engine compatibility check retains its separate hint. A Node regression exercises the tooltip binding for these states. The issue count and refresh triggers are unchanged. The problem cue no longer rests on color alone: see the follow-up below.
+- `Report.glyph()` picks the bar glyph from the same problem count that drives the urgent color: the robot icon at rest and a warning triangle when the count is above zero. Both are single private-use icons, so `WidgetButton` keeps its icon path and the widget stays 27 × 26 in every state. Robot variants (confused, dead, angry) and a trailing `!` were rendered too. The variants were indistinguishable at bar size, and the `!` widened the widget to 31 px and left the icon path. A Node regression checks that the glyphs differ and stay one code point each, and that the widget binds the glyph and the urgent color to the same count.
+- The widget's `WidgetButton` now declares `Accessible.role: Accessible.Button` and `Accessible.name` equal to its `tooltipText`. That text is built only from translated catalog strings and counts, so model names, keys and error text from other programs never reach the accessible name. A Node regression checks both declarations. The preview loader reported no QML diagnostics with them in place. Whether the toolkit exposes them to an assistive technology on a live bar is unverified. No `Accessible.onPressAction` was added, so an assistive technology can read the button but cannot activate it through that action.
+- The installed `WidgetButton` uses pointer hover and clicks only. It declares no tab stop and no keyboard activation handler. That is Omarchy's code, outside this plugin's scope, and was left unchanged: keyboard operation of the widget is out of scope and unverified.
 - The stock palette foreground and urgent red contrast against the stock background is 8.10:1 and 6.46:1 for Tokyo Night, 7.06:1 and 4.80:1 for Catppuccin Latte, and 18.62:1 and 4.21:1 for Flexoki Light. These are calculations from `colors.toml`; the actual bar may use surface overrides or transparency.
 - Keep the widget optional within the same plugin. It has a separate manifest entry point, and the enabled service is loaded independently of bar placement. This supports service-only use without splitting the package. The live bar configuration was outside the test scope.
 
-The manifest and isolated widget previews passed the checks above. Full Issue #11 acceptance remains open for live rendering and interaction, long-running resource measurements, and the UI findings recorded here.
+## Follow-up: non-color problem cue and accessible name
+
+Checked on 2026-12-06 against the Issue #11 checkout on `feat/11-widget-a11y`, with Omarchy 4.6.0 and the same Quickshell as above.
+
+Verified:
+
+- `python3 -m unittest discover -s tests -v` and `node --test tests/report.test.js` pass, and `omarchy plugin validate "$PWD"` exits 0. The Node suite now has twelve tests.
+- `omarchy agent look plugin` rendered the idle, one-running, problem and engine-problem states from a fixture copy with a stub bridge, using a temporary `HOME` that held a copy of the Tokyo Night theme files. Each run exited 0 with no QML diagnostics and a 27 × 26 widget. The idle capture shows the robot in the foreground color, and the urgent capture shows the warning triangle in the urgent color.
+
+Not verified:
+
+- **Live bar:** the glyph swap, contrast and tooltip on the running bar were not looked at. The preview strip has no bar host.
+- **Keyboard:** the button has no keyboard operation, and that was left out of scope.
+- **Assistive technology:** no screen reader or accessibility-bus client was run, so the role and name are unconfirmed beyond loading without errors.
+- **Resource use over time:** no long-running CPU or memory measurement was made.
+- **Other themes:** the new glyph was rendered only in Tokyo Night. The two light palettes and their contrast were not re-rendered. The warning triangle's shape does not depend on theme color.
+
+Full Issue #11 acceptance remains open for those items and for the manual checks listed above.

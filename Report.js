@@ -16,6 +16,12 @@ function notificationText(text, limit) {
   return sanitized.charAt(0) === "-" ? " " + safeText(sanitized, max - 1) : sanitized
 }
 
+// The bar glyph: a robot at rest, a warning sign when something needs attention, so the problem cue
+// does not rest on color alone. Both are single Material Design icons, so the widget keeps its size.
+function glyph(problems) {
+  return String.fromCodePoint(problems > 0 ? 0xf0026 : 0xf06a9)
+}
+
 function count(value) {
   return Array.isArray(value) ? value.length : 0
 }

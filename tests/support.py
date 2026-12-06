@@ -58,8 +58,8 @@ def digest(text):
   return hashlib.sha256(text.encode()).hexdigest()
 
 
-def load_bridge():
-  loader = importlib.machinery.SourceFileLoader("strata_bridge_module", BRIDGE)
+def load_bridge(path=BRIDGE):
+  loader = importlib.machinery.SourceFileLoader("strata_bridge_module", path)
   spec = importlib.util.spec_from_loader("strata_bridge_module", loader)  # type: ignore[arg-type]
   assert spec is not None
   module = importlib.util.module_from_spec(spec)
@@ -68,8 +68,8 @@ def load_bridge():
 
 
 class Sandbox:
-  def __init__(self):
-    self.home = tempfile.mkdtemp(prefix="strata-bridge-sbx-")
+  def __init__(self, home_prefix="strata-bridge-sbx-"):
+    self.home = tempfile.mkdtemp(prefix=home_prefix)
     self.sd = os.path.join(self.home, ".fake-sd")
     self.env = {k: v for k, v in os.environ.items() if not k.startswith(("XDG_", "OMARCHY_LOCAL", "STRATA_"))}
     self.env.update(HOME=self.home, PATH=FAKEBIN + os.pathsep + REAL_PATH, FAKE_SD=self.sd,
@@ -166,8 +166,10 @@ def require_gpu():
 class InProcessBridge(unittest.TestCase):
   """The bridge module loaded in this process, with HOME and PATH pointing into a fresh sandbox."""
 
+  home_prefix = "strata-bridge-sbx-"
+
   def setUp(self):
-    self.sbx = Sandbox()
+    self.sbx = Sandbox(self.home_prefix)
     self.saved = dict(os.environ)
     os.environ.update(self.sbx.env)
     self.bridge = load_bridge()

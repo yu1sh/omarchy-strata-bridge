@@ -10,7 +10,8 @@ os.makedirs(SD, exist_ok=True)
 
 def load():
   try:
-    return json.load(open(path))
+    with open(path) as f:
+      return json.load(f)
   except (OSError, ValueError):
     return {}
 
@@ -31,7 +32,8 @@ elif a[:1] == ["serve"] and "--set-path" in a:
     handlers[p] = {"Text": target[5:]}
   else:
     handlers[p] = {"Proxy": target}
-  json.dump(config, open(path, "w"))
+  with open(path, "w") as f:
+    json.dump(config, f)
 else:
   sys.stderr.write("fake tailscale: unsupported " + " ".join(a) + "\n")
   sys.exit(1)

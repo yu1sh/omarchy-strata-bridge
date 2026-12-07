@@ -50,10 +50,11 @@ def parse(unit):
   path = os.path.join(UNITS, unit)
   if not os.path.exists(path):
     return None
-  for line in open(path):
-    key, _, value = line.rstrip("\n").partition("=")
-    if key in lines:
-      lines[key].append(value)
+  with open(path) as f:
+    for line in f:
+      key, _, value = line.rstrip("\n").partition("=")
+      if key in lines:
+        lines[key].append(value)
   return lines
 
 
@@ -85,8 +86,8 @@ def start(unit):
       k, _, v = pair.partition("=")
       env[k] = v
   _, argv = argv_of(lines["ExecStart"][0])
-  log = open(os.path.join(SD, unit + ".log"), "ab")
-  proc = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+  with open(os.path.join(SD, unit + ".log"), "ab") as log:
+    proc = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
   save(unit, {"active": "activating", "sub": "start-post", "pid": proc.pid})
   ok = run_post(unit, "ExecStartPost")
   if not ok or not alive(proc.pid):

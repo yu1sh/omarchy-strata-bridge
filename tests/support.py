@@ -1,9 +1,12 @@
 """Shared pieces of the bridge tests: what is installed here, the sandbox HOME, and why a test is skipped.
 
-Two kinds of tests use this:
-  * test_bridge_unit.py   needs only Python: it runs anywhere (CI included).
-  * test_bridge_engine.py runs the real omarchy-local-ai engine and Strata's mock engine; whole classes
-    are skipped, with the reason printed, when those are not installed.
+Three kinds of tests use this:
+  * test_bridge_unit.py       needs only Python: it runs anywhere (CI included).
+  * test_bridge_scenarios.py  needs only Python too: add and sync run end to end against a stand-in
+                              engine and machine profile (tests/fakebin/fake-strata stands in for presets).
+  * test_bridge_engine.py     runs the real omarchy-local-ai engine and Strata's mock engine (the Sandbox
+                              hands the bridge a wrapper that adds `--engine mock` to `strata serve`);
+                              whole classes are skipped, with the reason printed, when those are not installed.
 
 To see how the suite behaves without them on a machine that has them, set
 STRATA_BRIDGE_TEST_NO_ENGINE=1 and/or STRATA_BRIDGE_TEST_NO_STRATA=1 (nothing else changes).
@@ -15,15 +18,13 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import shlex
 import shutil
 import socket
 import subprocess
 import tempfile
 import unittest
-import warnings
 from typing import List
-
-warnings.simplefilter("ignore", ResourceWarning)
 
 
 def switched_on(name):
@@ -46,12 +47,22 @@ def free_port():
     return s.getsockname()[1]
 
 
+def read_file(path, mode="r"):
+  with open(path, mode) as handle:
+    return handle.read()
+
+
+def load_json(path):
+  with open(path) as handle:
+    return json.load(handle)
+
+
 def digest(text):
   return hashlib.sha256(text.encode()).hexdigest()
 
 
-def load_bridge():
-  loader = importlib.machinery.SourceFileLoader("strata_bridge_module", BRIDGE)
+def load_bridge(path=BRIDGE):
+  loader = importlib.machinery.SourceFileLoader("strata_bridge_module", path)
   spec = importlib.util.spec_from_loader("strata_bridge_module", loader)  # type: ignore[arg-type]
   assert spec is not None
   module = importlib.util.module_from_spec(spec)
@@ -60,12 +71,12 @@ def load_bridge():
 
 
 class Sandbox:
-  def __init__(self):
-    self.home = tempfile.mkdtemp(prefix="strata-bridge-sbx-")
+  def __init__(self, home_prefix="strata-bridge-sbx-"):
+    self.home = tempfile.mkdtemp(prefix=home_prefix)
     self.sd = os.path.join(self.home, ".fake-sd")
     self.env = {k: v for k, v in os.environ.items() if not k.startswith(("XDG_", "OMARCHY_LOCAL", "STRATA_"))}
     self.env.update(HOME=self.home, PATH=FAKEBIN + os.pathsep + REAL_PATH, FAKE_SD=self.sd,
-                    STRATA_BRIDGE_STRATA=REAL_STRATA or "", STRATA_BRIDGE_SERVE_EXTRA="--engine mock")
+                    STRATA_BRIDGE_STRATA=self.mock_engine_strata() if REAL_STRATA else "")
     os.makedirs(os.path.join(self.home, "src"))
     self.source = os.path.join(self.home, "src", "model-a.json")
     with open(self.source, "w") as f:
@@ -81,6 +92,15 @@ class Sandbox:
     with open(os.path.join(state, "ports.json"), "w") as f:
       json.dump(self.ports, f)
     self.state = state
+
+  def mock_engine_strata(self):
+    """The real Strata, except that `serve` gets `--engine mock`: no GPU, no model. The bridge itself takes
+    no extra serve arguments from the environment, so the tests put them in the executable it launches."""
+    path = os.path.join(self.home, ".fake-strata")
+    with open(path, "w") as f:
+      f.write(f'#!/bin/sh\n[ "$1" = serve ] && set -- "$@" --engine mock\nexec {shlex.quote(REAL_STRATA or "")} "$@"\n')
+    os.chmod(path, 0o755)
+    return path
 
   def run(self, argv, **kwargs):
     kwargs.setdefault("timeout", 240)
@@ -149,8 +169,10 @@ def require_gpu():
 class InProcessBridge(unittest.TestCase):
   """The bridge module loaded in this process, with HOME and PATH pointing into a fresh sandbox."""
 
+  home_prefix = "strata-bridge-sbx-"
+
   def setUp(self):
-    self.sbx = Sandbox()
+    self.sbx = Sandbox(self.home_prefix)
     self.saved = dict(os.environ)
     os.environ.update(self.sbx.env)
     self.bridge = load_bridge()

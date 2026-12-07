@@ -7,6 +7,8 @@ import shutil
 import subprocess
 import unittest
 
+from support import load_json, read_file
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -31,13 +33,13 @@ class Plugin(unittest.TestCase):
           self.fail(f"{os.path.relpath(path, ROOT)} is not valid JSON: {error}")
 
   def test_manifest_matches_folder_name(self):
-    manifest = json.load(open(os.path.join(ROOT, "manifest.json")))
+    manifest = load_json(os.path.join(ROOT, "manifest.json"))
     self.assertTrue(manifest["id"].endswith(".strata-bridge"))
     self.assertEqual(sorted(manifest["kinds"]), ["bar-widget", "service"])
 
   def test_catalogs_have_the_same_keys_and_valid_plurals(self):
-    en = json.load(open(os.path.join(ROOT, "i18n", "en.json")))
-    ja = json.load(open(os.path.join(ROOT, "i18n", "ja.json")))
+    en = load_json(os.path.join(ROOT, "i18n", "en.json"))
+    ja = load_json(os.path.join(ROOT, "i18n", "ja.json"))
     self.assertEqual(sorted(en), sorted(ja))
     for key, value in en.items():
       if isinstance(value, dict):
@@ -47,7 +49,7 @@ class Plugin(unittest.TestCase):
           self.assertIn("%1", text, key)
 
   def test_every_string_used_in_qml_is_in_the_catalog(self):
-    en = json.load(open(os.path.join(ROOT, "i18n", "en.json")))
+    en = load_json(os.path.join(ROOT, "i18n", "en.json"))
     used = set()
     for name in ("Service.qml", "BarWidget.qml", "Panel.qml"):
       with open(os.path.join(ROOT, name)) as handle:
@@ -63,7 +65,7 @@ class Plugin(unittest.TestCase):
       for block in re.findall(r"\bText\s*\{[^}]*\}", source):
         self.assertIn("textFormat: Text.PlainText", block, name)
     # Notification text is sanitized before it is protected from option parsing.
-    self.assertIn("Report.notificationText(title", open(os.path.join(ROOT, "Service.qml")).read())
+    self.assertIn("Report.notificationText(title", read_file(os.path.join(ROOT, "Service.qml")))
 
   def test_helper_scripts_stay_inside_the_plugin_folder(self):
     self.assertTrue(os.access(os.path.join(ROOT, "bin", "strata-bridge"), os.X_OK))

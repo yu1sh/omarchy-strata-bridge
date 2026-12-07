@@ -2,6 +2,7 @@
 
 They run anywhere, so CI runs them. The tests that need the real omarchy-local-ai engine are in
 test_bridge_engine.py and are skipped (with the reason) where it is not installed.
+Whole-command scenarios against a stand-in engine are in test_bridge_scenarios.py.
 
 Run:  python3 -m unittest discover -s tests -v
 """
@@ -10,6 +11,8 @@ import http.server
 import io
 import json
 import os
+import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -307,6 +310,70 @@ class EngineCompatibility(InProcessBridge):
     self.assertTrue(status["engine_check_failed"])
     self.assertEqual(status["problems"], report["errors"])
 
+  def run_with_final_status_write(self, args, outcome):
+    """`args` with an engine whose last call, `status --write`, ends as `outcome` says: (exit code, stdout, stderr, timeouts it was given)."""
+    bridge = self.bridge
+    writes = []
+
+    def engine(*call, timeout):
+      if call == ("status", "--write"):
+        writes.append(timeout)
+        if isinstance(outcome, Exception):
+          raise outcome
+        return outcome
+      return subprocess.CompletedProcess([], 0, json.dumps({"models": {RID: {"recipe": RID, "kind": "text"}}}), "")
+
+    with mock.patch.object(bridge, "machine_profile", return_value=PROFILE), mock.patch.object(bridge, "run_engine", side_effect=engine):
+      with mock.patch("sys.stdout", new_callable=io.StringIO) as out, mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+        code = bridge.main(args)
+    return code, out.getvalue(), err.getvalue(), writes
+
+  # Recorded as they are, not as they should be: a failed write is ignored, and one that times out ends the
+  # command with an error although everything it was asked to do is done and saved (see the pull request).
+  WRITE_FAILS = subprocess.CompletedProcess([], 1, "", "write failed")
+
+  def timed_out(self):
+    return self.bridge.BridgeError("omarchy-local-ai status didn't answer in 120s")
+
+  def test_sync_ignores_a_failing_final_status_write(self):
+    self.bridge.remove_unit(RID)
+    code, out, err, writes = self.run_with_final_status_write(["sync", "--json"], self.WRITE_FAILS)
+    self.assertEqual((code, err, writes), (0, "", [120]))
+    self.assertEqual(json.loads(out)["changed"], [f"{RID}: unit synchronized"])
+
+  def test_sync_that_cannot_wait_for_the_final_status_write_prints_no_report(self):
+    self.bridge.remove_unit(RID)
+    code, out, err, writes = self.run_with_final_status_write(["sync", "--json"], self.timed_out())
+    self.assertEqual((code, out, writes), (1, "", [120]))
+    self.assertEqual(err, "Error: omarchy-local-ai status didn't answer in 120s\n")
+    self.assertTrue(self.unit.is_file(), "the unit was written before the engine was asked")
+
+  def test_forget_ignores_a_failing_final_status_write(self):
+    code, out, err, writes = self.run_with_final_status_write(["forget", RID], self.WRITE_FAILS)
+    self.assertEqual((code, err, writes), (0, "", [120]))
+    self.assertFalse(self.unit.exists() or self.manifest.exists())
+    self.assertEqual(self.bridge.load_registry()["models"], {})
+
+  def test_forget_that_cannot_wait_for_the_final_status_write_has_removed_the_model_all_the_same(self):
+    code, out, err, writes = self.run_with_final_status_write(["forget", RID], self.timed_out())
+    self.assertEqual((code, writes), (1, [120]))
+    self.assertIn("didn't answer in 120s", err)
+    self.assertFalse(self.unit.exists() or self.manifest.exists())
+    self.assertEqual(self.bridge.load_registry()["models"], {})
+
+  def test_uninstall_ignores_a_failing_final_status_write(self):
+    code, out, err, writes = self.run_with_final_status_write(["uninstall", "--yes"], self.WRITE_FAILS)
+    self.assertEqual((code, err, writes), (0, "", [120]))
+    self.assertIn("Uninstalled.", out)
+    self.assertFalse(self.unit.exists() or self.manifest.exists() or Path(self.bridge.registry_path()).exists())
+
+  def test_uninstall_that_cannot_wait_for_the_final_status_write_has_removed_everything_without_saying_so(self):
+    code, out, err, writes = self.run_with_final_status_write(["uninstall", "--yes"], self.timed_out())
+    self.assertEqual((code, writes), (1, [120]))
+    self.assertIn("didn't answer in 120s", err)
+    self.assertNotIn("Uninstalled.", out)
+    self.assertFalse(self.unit.exists() or self.manifest.exists() or Path(self.bridge.registry_path()).exists())
+
   def test_dry_run_does_not_call_engine_status(self):
     bridge = self.bridge
     with mock.patch.object(bridge, "machine_profile", return_value=PROFILE), mock.patch.object(bridge, "run_engine") as engine:
@@ -422,6 +489,158 @@ class KeyAndUnit(InProcessBridge):
       digests = {child.communicate(timeout=60)[0].strip() for child in children}
       self.assertEqual(len(digests), 1, "every process saw the same key")
       self.assertEqual(digest(self.bridge.ensure_key()), digests.pop())
+
+
+class RunCommand(InProcessBridge):
+  """`run` is what the unit executes: its Strata command line comes from the registry, never from the environment."""
+
+  def fake_strata(self, name="strata"):
+    path = Path(self.sbx.home, name)
+    record = Path(self.sbx.home, f"{name}.argv")
+    path.write_text(f'#!/bin/sh\nprintf \'%s\\n\' "$@" > {shlex.quote(str(record))}\n')
+    path.chmod(0o755)
+    return path, record
+
+  def test_the_serve_command_line_ignores_the_environment(self):
+    bridge = self.bridge
+    bridge.save_registry({"models": {RID: {"source": self.sbx.source}}})
+    manifest = Path(bridge.manifest_path(RID))
+    manifest.parent.mkdir()
+    manifest.write_text("{}")
+    strata, record = self.fake_strata()
+    self.sbx.env.update(STRATA_BRIDGE_STRATA=str(strata), STRATA_BRIDGE_SERVE_EXTRA="--host 0.0.0.0 --api-key none")
+    result = self.sbx.bridge("run", RID)
+    self.assertEqual(result.returncode, 0, result.stderr)
+    self.assertEqual(record.read_text().split(), ["serve", "--profile", bridge.derived_config_path(RID), "--host", "127.0.0.1",
+                                                  "--port", str(self.sbx.ports[RID])])
+
+  def test_the_test_sandbox_adds_the_mock_engine_to_serve_only(self):
+    real, record = self.fake_strata("real-strata")
+    with mock.patch.object(support, "REAL_STRATA", str(real)):
+      wrapper = self.sbx.mock_engine_strata()
+    for args in (["serve", "--port", "1"], ["launch", "--list-presets"]):
+      subprocess.run([wrapper, *args], check=True)
+      self.assertEqual(record.read_text().split(), args + (["--engine", "mock"] if args[0] == "serve" else []))
+
+
+class PostUpdateHook(InProcessBridge):
+  """The hook runs inside `omarchy update`: whatever happens to the helper, it must return 0, and quickly."""
+
+  def install_from_a_copy(self, root="plugin"):
+    helper = Path(self.sbx.home, root, "bin", "strata-bridge")
+    helper.parent.mkdir(parents=True)
+    shutil.copy(BRIDGE, helper)
+    result = self.sbx.run([helper, "install-hook"])
+    self.assertEqual(result.returncode, 0, result.stderr)
+    return helper, self.bridge.hook_path()
+
+  def run_hook(self, hook, **kwargs):
+    started = time.monotonic()
+    result = self.sbx.run(["bash", hook], **kwargs)
+    return result, time.monotonic() - started
+
+  def test_hook_returns_zero_whatever_became_of_the_helper(self):
+    helper, hook = self.install_from_a_copy()
+    self.sbx.env.update(STRATA_BRIDGE_STRATA=str(Path(self.sbx.home, "no-strata")), STRATA_BRIDGE_ENGINE=str(Path(self.sbx.home, "no-engine")))
+    Path(self.bridge.registry_path()).write_text("{")  # a sync that fails
+    cases = {
+      "sync fails": None,
+      "helper exits 1": "#!/bin/sh\nexit 1\n",
+      "helper is no program": "not a program\n",
+      "helper is not executable": False,
+      "helper is gone": True,
+    }
+    for name, change in cases.items():
+      with self.subTest(name):
+        if change is True:
+          helper.unlink()
+        elif change is False:
+          helper.write_text("#!/bin/sh\nexit 0\n")
+          helper.chmod(0o644)
+        elif change:
+          helper.write_text(change)
+          helper.chmod(0o755)
+        result, _ = self.run_hook(hook)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+    self.assertFalse(helper.exists())
+
+  def test_hook_survives_a_path_with_neither_timeout_nor_python(self):
+    _, hook = self.install_from_a_copy()
+    self.sbx.env["PATH"] = str(Path(self.sbx.home, "empty"))
+    Path(self.sbx.env["PATH"]).mkdir()
+    self.assertEqual(self.sbx.run(["/bin/bash", hook]).returncode, 0)
+
+  def test_hook_stops_waiting_for_a_helper_that_hangs_or_ignores_sigterm(self):
+    helper, hook = self.install_from_a_copy()
+    text = Path(hook).read_text()
+    command = f"timeout --foreground -k 5 {self.bridge.HOOK_TIMEOUT} "
+    self.assertIn(command, text)
+    Path(hook).write_text(text.replace(command, "timeout --foreground -k 1 1 "))  # not a minute in a test
+    started = Path(self.sbx.home, "started")
+    for name, script in (("hangs", "exec sleep 300"), ("ignores SIGTERM", "trap '' TERM; exec sleep 300")):
+      with self.subTest(name):
+        started.unlink(missing_ok=True)
+        helper.write_text(f"#!/bin/bash\n: > {shlex.quote(str(started))}\n{script}\n")
+        result, seconds = self.run_hook(hook, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(started.exists(), "the helper was started, so the time it was given ran out")
+        self.assertLess(seconds, 10)
+
+  def test_hook_runs_a_quiet_sync_through_a_path_with_spaces(self):
+    helper, hook = self.install_from_a_copy("a plugin dir")
+    self.assertIn("a plugin dir", Path(hook).read_text())
+    calls = Path(self.sbx.home, "calls")
+    helper.write_text(f'#!/bin/sh\nprintf \'%s\\n\' "$@" > {shlex.quote(str(calls))}\n')
+    result, _ = self.run_hook(hook)
+    self.assertEqual(result.returncode, 0, result.stderr)
+    self.assertEqual(calls.read_text().split(), ["sync", "--quiet"])
+
+
+class StaleHook(InProcessBridge):
+  """`sync` replaces a hook of this bridge that is out of date, and only that."""
+
+  OLD = ("#!/bin/bash\n" + "# strata-bridge: after an Omarchy update, check that the Strata models are still registered\n"
+         "# the way the engine expects. Removed by `strata-bridge uninstall` or `strata-bridge remove-hook`.\n"
+         "exec '{helper}' sync --quiet\n")
+
+  def put(self, text):
+    path = Path(self.bridge.hook_path())
+    path.parent.mkdir(parents=True)
+    path.write_text(text)
+    path.chmod(0o755)
+    return path
+
+  def test_stale_hook_of_an_earlier_version_is_replaced_by_sync(self):
+    path = self.put(self.OLD.format(helper=self.bridge.self_path()))
+    report = self.bridge.sync()
+    self.assertEqual(report["notes"], ["hook: brought up to date"])
+    self.assertEqual(path.read_text(), self.bridge.hook_text())
+    self.assertIn("timeout --foreground", path.read_text())
+    self.assertTrue(os.access(path, os.X_OK))
+    self.assertEqual(self.bridge.sync()["notes"], [], "and once is enough")
+
+  def test_stale_hook_is_only_reported_by_a_dry_run(self):
+    text = self.OLD.format(helper=self.bridge.self_path())
+    path = self.put(text)
+    self.assertEqual(self.bridge.sync(dry_run=True)["notes"], ["hook: brought up to date"])
+    self.assertEqual(path.read_text(), text)
+
+  def test_stale_hook_that_is_not_ours_is_left_alone(self):
+    for text in ("#!/bin/bash\necho strata-bridge sync\n", "#!/bin/bash\n# someone else's\nexec strata-bridge sync\n"):
+      with self.subTest(text=text):
+        path = Path(self.bridge.hook_path())
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        self.assertEqual(self.bridge.sync()["notes"], [])
+        self.assertEqual(path.read_text(), text)
+
+  def test_stale_hook_is_not_made_where_none_was_installed(self):
+    self.assertEqual(self.bridge.sync()["notes"], [])
+    self.assertFalse(Path(self.bridge.hook_path()).exists())
+    self.assertEqual(self.bridge.main(["install-hook"]), 0)
+    self.assertEqual(self.bridge.main(["remove-hook"]), 0)
+    self.bridge.sync()
+    self.assertFalse(Path(self.bridge.hook_path()).exists())
 
 
 class Cleanup(InProcessBridge):
@@ -649,6 +868,7 @@ class ServerCheck(unittest.TestCase):
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    self.addCleanup(server.server_close)
     self.addCleanup(server.shutdown)
     return server.server_port, key
 

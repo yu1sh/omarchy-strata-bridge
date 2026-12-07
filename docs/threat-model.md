@@ -39,7 +39,7 @@ Strata Bridge は、信頼できる利用者だけが使うホストで運用す
 
 ## サプライチェーン
 
-ブリッジの実行時コードは Python 標準ライブラリを使い、Strata・モデル・コンテナイメージ・リモートコードの取得やバージョン固定を追加しない。登録する manifest の `image` と `files` は空。実際に起動する Strata は `~/.local/bin`、`PATH` または `STRATA_BRIDGE_STRATA` で選ばれ、エンジンにも `PATH` と `STRATA_BRIDGE_ENGINE` による選択がある。プラグイン、実行ファイル、実行環境、上流の更新経路と run config が指す依存物は信頼する。CI の Actions はメジャータグを参照し、`pyflakes` のインストールと Python・Node の版指定も可変なので、CI 自体はコミットや依存バージョンを固定した構成ではない。過去の依存コード・ライセンス・履歴の確認範囲は公開前監査に従う。 [ブリッジの実装](../bin/strata-bridge) · [CI](../.github/workflows/ci.yml) · [公開前監査](publication-audit.md)
+ブリッジの実行時コードは Python 標準ライブラリを使い、Strata・モデル・コンテナイメージ・リモートコードの取得やバージョン固定を追加しない。登録する manifest の `image` と `files` は空。実際に起動する Strata は `~/.local/bin`、`PATH` または `STRATA_BRIDGE_STRATA` で選ばれ、エンジンにも `PATH` と `STRATA_BRIDGE_ENGINE` による選択がある。プラグイン、実行ファイル、実行環境、上流の更新経路と run config が指す依存物は信頼する。CI の Actions はコミット SHA に固定し、`pyflakes` は 4.1.0 に固定している。Python は `3.x`、Node は `lts/*` を指定している。過去の依存コード・ライセンス・履歴の確認範囲は公開前監査に従う。 [ブリッジの実装](../bin/strata-bridge) · [CI](../.github/workflows/ci.yml) · [公開前監査](publication-audit.md)
 
 ## 修正が必要な点
 

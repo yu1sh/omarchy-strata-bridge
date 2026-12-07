@@ -64,10 +64,13 @@ Full Issue #11 acceptance remains open for those items and for the manual checks
 
 At `eb2bd87`, the tip of `main` at the time of the check:
 
-- `omarchy plugin validate "$PWD"` exited 0 with no output.
-- `omarchy agent look plugin "$PWD" --set problems=1` exited 0 and produced a
-  240 × 68 PNG for a 27 × 26 logical widget. The monitor probe printed a jq
-  parse error before the CLI continued with its offscreen fallback.
+- `omarchy plugin validate "$PWD"` exited 0 with empty stdout and stderr.
+- `omarchy agent look plugin "$PWD" --set problems=1 --out "$tmpdir/preview.png"`
+  exited 0 and reported a 27 × 26 logical widget. It saved a 240 × 68 PNG as
+  `preview.png` in the temporary directory (shown here as `$tmpdir`). The
+  monitor probe printed a jq parse error before the CLI continued with its
+  offscreen fallback. The temporary directory was removed after the check.
 
-Both commands used a temporary HOME and XDG directories. The preview ran
-outside the live shell session. Live bar and tooltip behavior remain unverified.
+Both commands used a temporary HOME and XDG directories. Neither accessed the
+live desktop account’s `~/.config`. The preview ran outside the live shell
+session. Live bar and tooltip behavior remain unverified.

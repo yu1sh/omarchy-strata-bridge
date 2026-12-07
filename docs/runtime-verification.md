@@ -45,8 +45,10 @@ component versions before and after updates. In the commands below,
 `omarchy-agent-local-model-$model.service`, and `$manifest` is
 `$HOME/.local/state/omarchy/agent-local/models/$model.json`.
 Set `$peer` to the model host's Tailscale name, `$share_url` to the model's
-published HTTPS URL without the trailing `/v1`, and `$trusted_config` and
-`$second_config` to trusted local run configs. Record only redacted results.
+published HTTPS URL without the trailing `/v1`, `$trusted_config` and
+`$second_config` to trusted local run configs, `$preset` to the Strata launch
+preset name, and `$pair_user` to the login name of the SSH account that shared
+the model. Record only redacted results.
 
 | Check | Commands and actions | Expected result | Result |
 | --- | --- | --- | --- |

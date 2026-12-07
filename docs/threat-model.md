@@ -39,7 +39,7 @@ Strata Bridge は、信頼できる利用者だけが使うホストで運用す
 
 ## サプライチェーン
 
-ブリッジの実行時コードは Python 標準ライブラリを使い、Strata・モデル・コンテナイメージ・リモートコードの取得やバージョン固定を追加しない。登録する manifest の `image` と `files` は空。実際に起動する Strata は `~/.local/bin`、`PATH` または `STRATA_BRIDGE_STRATA` で選ばれ、エンジンにも `PATH` と `STRATA_BRIDGE_ENGINE` による選択がある。プラグイン、実行ファイル、実行環境、上流の更新経路と run config が指す依存物は信頼する。CI の Actions はメジャータグを参照し、`pyflakes` のインストールと Python・Node の版指定も可変なので、CI 自体はコミットや依存バージョンを固定した構成ではない。過去の依存コード・ライセンス・履歴の確認範囲は公開前監査に従う。 [ブリッジの実装](../bin/strata-bridge) · [CI](../.github/workflows/ci.yml) · [公開前監査](publication-audit.md)
+ブリッジの実行時コードは Python 標準ライブラリを使い、Strata・モデル・コンテナイメージ・リモートコードの取得やバージョン固定を追加しない。登録する manifest の `image` と `files` は空。実際に起動する Strata は `~/.local/bin`、`PATH` または `STRATA_BRIDGE_STRATA` で選ばれ、エンジンにも `PATH` と `STRATA_BRIDGE_ENGINE` による選択がある。プラグイン、実行ファイル、実行環境、上流の更新経路と run config が指す依存物は信頼する。CI の Actions はコミット SHA に固定し、`pyflakes` は 4.1.0 に固定している。Python は `3.x`、Node は `lts/*` を指定している。過去の依存コード・ライセンス・履歴の確認範囲は公開前監査に従う。 [ブリッジの実装](../bin/strata-bridge) · [CI](../.github/workflows/ci.yml) · [公開前監査](publication-audit.md)
 
 ## 修正が必要な点
 
@@ -47,7 +47,7 @@ Strata Bridge は、信頼できる利用者だけが使うホストで運用す
 | --- | --- |
 | 高（信頼できない run config を取り込む場合） | Strata に任意の子プロセスやロード前処理を指定できる設定を引き渡す。取り込み元を信頼できる場合に限ることを登録手順に明記する。信頼できない設定を受け付ける機能には、許可する設定項目と実行権限の見直しが必要。 |
 | 中（共有時） | 共有プロキシに API の経路制限がなく、鍵を持たない到達可能な相手にも静的 UI や稼働情報が届き得る。API のみ公開する契約にするなら、プロキシ側で公開する経路・メソッドを制限してテストする必要がある。 |
-| 中（鍵の扱い） | 実行時の `STRATA_BRIDGE_SERVE_EXTRA` はテスト用とコメントされているが、本番経路でも CLI 引数末尾に追加される。サービス環境を信頼できても、bind・認証の強制を説明するうえで任意の引数を受け付ける点が残る。テスト用指定を本番の起動経路から外し、鍵の環境継承とクラッシュ時の扱いも確認する。 |
+| 中（鍵の扱い） | ブリッジは環境変数から `strata serve` の起動引数を追加しない。`STRATA_BRIDGE_ENGINE` と `STRATA_BRIDGE_STRATA` が変更するのは実行ファイルの選択だけ。鍵を渡す `STRATA_API_KEY` の子プロセスへの継承と、クラッシュ時の扱いは実機で確認する。 |
 
 ## 検証範囲
 

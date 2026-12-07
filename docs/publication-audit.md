@@ -36,7 +36,7 @@ smoke test on a supported Omarchy desktop.
 | Area | Assumption or override |
 | --- | --- |
 | Host | Linux user systemd, Python 3.8+ for the bridge CLI, Omarchy shell/Quickshell modules, and an engine-supported GPU. State and config paths follow the engine's home-relative layout, including systemd, Quadlet and the post-update hook. The bridge uses that layout even with XDG overrides. |
-| Engine and Strata | `STRATA_BRIDGE_ENGINE` and `STRATA_BRIDGE_STRATA` override executable lookup. Defaults use `PATH`, with the packaged engine fallback in `/usr/bin` and Strata searched in `~/.local/bin` first. The generated hook and unit embed the helper's resolved path. Integration tests use the packaged Python engine import location, fake systemd, Podman and Tailscale, and `STRATA_BRIDGE_SERVE_EXTRA` for the mock engine flag. |
+| Engine and Strata | `STRATA_BRIDGE_ENGINE` and `STRATA_BRIDGE_STRATA` override executable lookup only. The bridge builds the `strata serve` arguments without appending arguments from the environment. Defaults use `PATH`, with the packaged engine fallback in `/usr/bin` and Strata searched in `~/.local/bin` first. The generated hook and unit embed the helper's resolved path. Tests use `tests/fakebin/fake-strata` to return preset names for `launch --list-presets --output json`. When real Strata is available, the integration sandbox separately generates a wrapper that adds `--engine mock` to its `serve` calls. The sandbox also uses fake systemd, Podman and Tailscale. |
 | Models | A supplied run config or a slugged, previously launched preset in `~/.local/state/strata/launch` selects the model and engine. ID, display name and memory estimates have CLI overrides. Defaults include a 32,768-token context fallback and admission estimates derived from the selected GPU and total system RAM. Test model names and profile data are fixtures. |
 | Network | The bridge binds to IPv4 loopback and takes the port from the engine. Sharing and pairing are engine operations. The proxy port asserted in tests belongs to the engine contract. |
 
@@ -96,3 +96,22 @@ deployment and add diff churn without improving the fixes in this audit.
   were available for this review.
 - Desktop widget rendering, real systemd start/stop, model readiness on GPU,
   and share/pair plus cleanup on a real Tailscale network remain unverified.
+
+## History rescan on 2026-12-07
+
+Scanned 43 commits reachable from local refs outside the original audit range
+with `git log --all -p --format=fuller ^ba1c9b8`. Counts include occurrences in
+commit metadata and diff context, additions, and deletions. The checked main
+revision was `eb2bd87`.
+
+| Pattern | Occurrences | Affected commits | Disposition |
+| --- | ---: | ---: | --- |
+| Absolute home path matching `/home/[a-z]` | 0 | 0 | No finding. |
+| Email address using a GitHub noreply domain | 14 | 14 | Commit metadata. No finding. |
+| Email address outside GitHub's noreply domain | 87 | 43 | Present (43 commits). Confirm publication consent before publishing history. |
+| `sk-` marker | 11 | 2 | Test data and text documenting or implementing redaction. No credential finding. |
+| `ts.net` references | 6 | 3 | Placeholder host references in tests and documentation. No actual tailnet name found. |
+| Longer `sk-` tokens, GitHub and AWS token prefixes, PEM private-key headers | 0 | 0 | No finding for the checked patterns. |
+
+The email finding concerns author, committer, or co-author fields. The scan
+kept the history intact and records no matched personal values.

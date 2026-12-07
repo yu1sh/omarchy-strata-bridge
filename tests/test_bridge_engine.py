@@ -14,6 +14,7 @@ Run:  python3 -m unittest discover -s tests -v
 import contextlib
 import json
 import os
+import shutil
 import subprocess
 import time
 import unittest
@@ -21,8 +22,8 @@ import urllib.error
 import urllib.request
 from unittest import mock
 
-from support import (BIG, RID, Sandbox, REAL_STRATA, InProcessBridge, load_bridge, needs_engine, needs_engine_and_strata,
-                      needs_strata, require_gpu, digest)
+from support import (BIG, BRIDGE, RID, Sandbox, REAL_STRATA, InProcessBridge, digest, load_bridge, load_json, needs_engine,
+                      needs_engine_and_strata, needs_strata, read_file, require_gpu)
 
 
 def fetch(port, path="/v1/models", key=None, timeout=10):
@@ -33,6 +34,7 @@ def fetch(port, path="/v1/models", key=None, timeout=10):
     with urllib.request.urlopen(request, timeout=timeout) as response:
       return response.status, response.read()
   except urllib.error.HTTPError as error:
+    error.close()
     return error.code, b""
 
 
@@ -55,14 +57,14 @@ class EndToEnd(unittest.TestCase):
     s = self.sbx
     result = s.bridge("add", s.source, "--peak-gpu-gib", "0.5", "--peak-ram-gib", "1")
     self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-    manifest = json.load(open(os.path.join(s.state, "models", f"{RID}.json")))
+    manifest = load_json(os.path.join(s.state, "models", f"{RID}.json"))
     self.assertEqual(manifest["recipe_id"], RID)
     self.assertEqual(manifest["image"], "")
     self.assertEqual(manifest["files"], [])
     self.assertEqual(manifest["variant"]["ctx"], 65536)
     self.assertTrue(manifest["unchecked"], "the engine's first start should check authentication")
-    self.assertEqual(json.load(open(os.path.join(s.state, "ports.json")))[RID], s.ports[RID])
-    unit = open(s.path(".config", "systemd", "user", f"omarchy-agent-local-model-{RID}.service")).read()
+    self.assertEqual(load_json(os.path.join(s.state, "ports.json"))[RID], s.ports[RID])
+    unit = read_file(s.path(".config", "systemd", "user", f"omarchy-agent-local-model-{RID}.service"))
     self.assertIn("Type=exec", unit)
     self.assertIn("wait-ready", unit)
     self.assertNotIn("LEAKED", unit)
@@ -72,12 +74,12 @@ class EndToEnd(unittest.TestCase):
 
   def test_02_sync_is_idempotent(self):
     s = self.sbx
-    before = open(os.path.join(s.state, "models", f"{RID}.json")).read()
+    before = read_file(os.path.join(s.state, "models", f"{RID}.json"))
     result = s.bridge("sync", "--json")
     self.assertEqual(result.returncode, 0, result.stderr)
     report = json.loads(result.stdout)
     self.assertEqual(report["changed"], [])
-    self.assertEqual(open(os.path.join(s.state, "models", f"{RID}.json")).read(), before)
+    self.assertEqual(read_file(os.path.join(s.state, "models", f"{RID}.json")), before)
 
   def test_03_a_model_that_cannot_fit_is_refused_with_a_reason(self):
     s = self.sbx
@@ -93,7 +95,7 @@ class EndToEnd(unittest.TestCase):
     self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
     row = s.status()["models"][RID]
     self.assertEqual((row["unit"], row["sub_state"]), ("active", "running"))
-    manifest = json.load(open(os.path.join(s.state, "models", f"{RID}.json")))
+    manifest = load_json(os.path.join(s.state, "models", f"{RID}.json"))
     self.assertNotIn("unchecked", manifest, "the engine's own post-start authentication check passed and cleared the flag")
     self.assertIn("observed", manifest)
     port, key = s.ports[RID], s.key()
@@ -113,11 +115,11 @@ class EndToEnd(unittest.TestCase):
     s = self.sbx
     path = s.path(".local", "state", "omarchy", "strata-bridge", "configs", f"{RID}.json")
     self.assertEqual(oct(os.stat(path).st_mode & 0o777), "0o600")
-    config = json.load(open(path))
+    config = load_json(path)
     self.assertEqual((config["model_name"], config["host"], config["port"]), (RID, "127.0.0.1", s.ports[RID]))
     self.assertNotIn("api_key", config)
     self.assertNotIn("api_keys", config)
-    self.assertEqual(json.load(open(s.source))["host"], "0.0.0.0", "the source run config is never edited")
+    self.assertEqual(load_json(s.source)["host"], "0.0.0.0", "the source run config is never edited")
 
   def test_06_overlay_and_pi_use_the_model_without_the_key_in_files(self):
     s = self.sbx
@@ -125,20 +127,20 @@ class EndToEnd(unittest.TestCase):
     self.assertEqual(result.returncode, 0, result.stderr)
     lines = result.stdout.split("\n")[:3]
     self.assertEqual(lines[1:], ["omarchy-local", RID])
-    self.assertNotIn(s.key(), open(lines[0]).read())
+    self.assertNotIn(s.key(), read_file(lines[0]))
 
   def test_07_share_publishes_one_route_and_pair_gets_the_key_by_export_only(self):
     s = self.sbx
     result = s.engine("share", RID)
     self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-    serve = json.load(open(os.path.join(s.sd, "serve.json")))
+    serve = load_json(os.path.join(s.sd, "serve.json"))
     handlers = serve["Web"]["testhost.tail1234.ts.net:443"]["Handlers"]
     self.assertEqual(handlers[f"/local-ai/{RID}"], {"Proxy": f"http://127.0.0.1:11430/{RID}"})
     listing = json.loads(handlers["/local-ai/models.json"]["Text"])
     self.assertEqual([m["recipe"] for m in listing["models"]], [RID])
     self.assertEqual(listing["models"][0]["unit"], "active")
     self.assertNotIn(s.key(), json.dumps(serve), "the key is never published")
-    self.assertEqual(json.load(open(s.path(".config", "omarchy", "agent-local", "shares.json")))["recipes"], [RID])
+    self.assertEqual(load_json(s.path(".config", "omarchy", "agent-local", "shares.json"))["recipes"], [RID])
     export = json.loads(s.engine("share", "--export").stdout)
     self.assertEqual(digest(export["key"]), digest(s.key()))
     self.assertEqual(export["shared"], [RID])
@@ -157,8 +159,10 @@ threading.Thread(target=server.serve_forever, daemon=True).start()
 def get(headers):
   req = urllib.request.Request(f"http://127.0.0.1:{server.server_port}/{rid}/v1/models", headers=headers)
   try:
-    return urllib.request.urlopen(req, timeout=10).status
+    with urllib.request.urlopen(req, timeout=10) as response:
+      return response.status
   except urllib.error.HTTPError as e:
+    e.close()
     return e.code
 print(json.dumps([get({}), get({"Authorization": "Bearer wrong-wrong-wrong-wrong"}), get({"Authorization": "Bearer " + key})]))
 """
@@ -169,11 +173,11 @@ print(json.dumps([get({}), get({"Authorization": "Bearer wrong-wrong-wrong-wrong
   def test_09_share_off_withdraws_the_route(self):
     s = self.sbx
     self.assertEqual(s.engine("share", RID, "--off").returncode, 0)
-    serve = json.load(open(os.path.join(s.sd, "serve.json")))
+    serve = load_json(os.path.join(s.sd, "serve.json"))
     handlers = serve["Web"]["testhost.tail1234.ts.net:443"]["Handlers"]
     self.assertNotIn(f"/local-ai/{RID}", handlers)
     self.assertNotIn("/local-ai/models.json", handlers)
-    self.assertEqual(json.load(open(s.path(".config", "omarchy", "agent-local", "shares.json")))["recipes"], [])
+    self.assertEqual(load_json(s.path(".config", "omarchy", "agent-local", "shares.json"))["recipes"], [])
 
   def test_10_stop_through_the_engine(self):
     s = self.sbx
@@ -197,7 +201,7 @@ print(json.dumps([get({}), get({"Authorization": "Bearer wrong-wrong-wrong-wrong
         if path == keyfile or os.path.islink(path):
           continue
         with contextlib.suppress(OSError):
-          self.assertNotIn(key, open(path, "rb").read(), path)
+          self.assertNotIn(key, read_file(path, "rb"), path)
 
   def test_12_remove_through_the_engine_is_respected_and_strata_files_stay(self):
     s = self.sbx
@@ -228,18 +232,27 @@ print(json.dumps([get({}), get({"Authorization": "Bearer wrong-wrong-wrong-wrong
     self.assertEqual(s.run(["bash", hook]).returncode, 0)
     self.assertEqual(s.bridge("remove-hook").returncode, 0)
     self.assertFalse(os.path.exists(hook))
+    # `omarchy update` goes on even when the plugin has been removed since the hook was written.
+    helper = s.path("plugin", "bin", "strata-bridge")
+    os.makedirs(os.path.dirname(helper))
+    shutil.copy(BRIDGE, helper)
+    self.assertEqual(s.run([helper, "install-hook"]).returncode, 0)
+    self.assertEqual(s.run(["bash", hook]).returncode, 0)
+    os.unlink(helper)
+    self.assertEqual(s.run(["bash", hook]).returncode, 0)
+    self.assertEqual(s.bridge("remove-hook").returncode, 0)
 
   def test_14_forget_and_uninstall_leave_nothing_behind(self):
     s = self.sbx
     self.assertEqual(s.bridge("install-hook").returncode, 0)
     self.assertEqual(s.bridge("forget", BIG).returncode, 0)
     self.assertNotIn(BIG, s.status()["models"])
-    self.assertNotIn(BIG, json.load(open(os.path.join(s.state, "ports.json"))))
+    self.assertNotIn(BIG, load_json(os.path.join(s.state, "ports.json")))
     self.assertEqual(s.bridge("uninstall").returncode, 0)  # without --yes it only says what it would do
     self.assertTrue(os.path.exists(os.path.join(s.state, "models", f"{RID}.json")))
     self.assertEqual(s.bridge("uninstall", "--yes").returncode, 0)
     self.assertEqual(os.listdir(os.path.join(s.state, "models")), [])
-    self.assertEqual(json.load(open(os.path.join(s.state, "ports.json"))), {})
+    self.assertEqual(load_json(os.path.join(s.state, "ports.json")), {})
     self.assertEqual([n for n in os.listdir(s.path(".config", "systemd", "user")) if n.startswith("omarchy-agent-local-model-")], [])
     self.assertFalse(os.path.exists(s.path(".config", "omarchy", "hooks", "post-update.d", "50-strata-bridge")))
     self.assertFalse(os.path.exists(s.path(".local", "state", "omarchy", "strata-bridge", "registry.json")))
@@ -286,13 +299,13 @@ class WriterSafety(InProcessBridge):
   def test_an_update_that_the_engine_rejects_restores_the_previous_manifest(self):
     good = self.manifest()
     self.bridge.install_manifest(RID, good)
-    before = open(os.path.join(self.sbx.state, "models", f"{RID}.json")).read()
+    before = read_file(os.path.join(self.sbx.state, "models", f"{RID}.json"))
     self.bridge.validate_manifest = lambda manifest: None
     broken = dict(good)
     del broken["variant"]
     with self.assertRaises(self.bridge.BridgeError):
       self.bridge.install_manifest(RID, broken)
-    self.assertEqual(open(os.path.join(self.sbx.state, "models", f"{RID}.json")).read(), before)
+    self.assertEqual(read_file(os.path.join(self.sbx.state, "models", f"{RID}.json")), before)
     self.assertIn(RID, self.sbx.status()["models"])
 
   def test_add_makes_the_key_before_any_unit_can_start(self):

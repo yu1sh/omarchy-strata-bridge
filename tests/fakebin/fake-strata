@@ -1,0 +1,10 @@
+#!/usr/bin/env python3
+"""A stand-in for `strata` that knows saved launch presets: FAKE_STRATA_PRESETS is a JSON list of names.
+Not named `strata`, so nothing finds it on PATH: a test points STRATA_BRIDGE_STRATA at it."""
+import json, os, sys
+
+if sys.argv[1:] == ["launch", "--list-presets", "--output", "json"]:
+  print(json.dumps({"presets": [{"name": name} for name in json.loads(os.environ.get("FAKE_STRATA_PRESETS", "[]"))]}))
+else:
+  sys.stderr.write("fake strata: unsupported " + " ".join(sys.argv[1:]) + "\n")
+  sys.exit(1)

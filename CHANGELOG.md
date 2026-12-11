@@ -16,7 +16,7 @@
 
 ### Fixed
 
-- The derived run config now keeps the source `model_name` and adds the model ID to `aliases`, so models whose Strata settings depend on `model_name` (such as native IQ packs that need `--spec`) start again.
+- The derived run config now keeps the source `model_name` and adds the model ID to `aliases` (a config without `model_name` still gets the model ID as its `model_name`), so models whose Strata settings depend on `model_name` (such as native IQ packs that need `--spec`) start again.
 - Corrected the paired model example to use the host-qualified model ID.
 - Hardened the helper: `STRATA_BRIDGE_SERVE_EXTRA` no longer adds arguments to `strata serve`, and the post-update hook now skips a missing helper, times out after 60 seconds and always exits 0 so `omarchy update` is never blocked.
 - バーの右クリックから開ける読み取り専用の Strata ダッシュボードを追加。

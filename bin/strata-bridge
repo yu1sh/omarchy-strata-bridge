@@ -1132,10 +1132,13 @@ def derive_config(rid, entry, port):
   config = load_run_config(entry["source"])
   config = copy.deepcopy(config)
   # model_name stays: Strata looks up per-model settings (a native pack's --spec, ...) by it.
-  aliases = list(config.get("aliases") or [])
-  if rid not in aliases:
-    aliases.append(rid)
-  config["aliases"] = aliases
+  if not config.get("model_name"):
+    config["model_name"] = rid
+  else:
+    aliases = list(config.get("aliases") or [])
+    if rid not in aliases:
+      aliases.append(rid)
+    config["aliases"] = aliases
   config["host"] = LOOPBACK
   config["port"] = port
   config["open_browser"] = False

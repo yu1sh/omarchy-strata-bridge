@@ -883,9 +883,11 @@ class DerivedConfig(InProcessBridge):
     path = self.bridge.derive_config(RID, {"source": source or self.sbx.source}, self.sbx.ports[RID])
     return json.loads(Path(path).read_text())
 
-  def source_with(self, **fields):
+  def source_with(self, drop=(), **fields):
     config = json.loads(Path(self.sbx.source).read_text())
     config.update(fields)
+    for field in drop:
+      config.pop(field)
     path = Path(self.sbx.home, "src", "variant.json")
     path.write_text(json.dumps(config))
     return str(path)
@@ -911,6 +913,17 @@ class DerivedConfig(InProcessBridge):
     result = self.sbx.bridge("wait-ready", RID, "--timeout", "10", "--interval", "0.1")
     self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
     self.assertIn(f"{RID} is ready", result.stdout)
+
+
+  def test_an_engine_only_config_is_served_under_the_id(self):
+    # `load_run_config` accepts an exe without a model_name; the id is then the model_name itself.
+    config = self.derive(self.source_with(drop=["model_name"]))
+    self.assertEqual(config["model_name"], RID)
+    self.assertNotIn("aliases", config)
+    key = self.bridge.ensure_key()
+    serve_models(self, strata_ids(config), key, port=self.sbx.ports[RID])
+    result = self.sbx.bridge("wait-ready", RID, "--timeout", "10", "--interval", "0.1")
+    self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
 
 
 class ServerCheck(unittest.TestCase):

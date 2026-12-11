@@ -292,7 +292,8 @@ class HomeWithSpace(MockedEngine):
     result = sbx.run([helper, "run", RID])
     self.assertEqual(result.returncode, 0, result.stderr)
     self.assertEqual(argv.read_text().splitlines()[:3], ["serve", "--profile", bridge.derived_config_path(RID)])
-    self.assertEqual(json.loads(Path(bridge.derived_config_path(RID)).read_text())["model_name"], RID)
+    derived = json.loads(Path(bridge.derived_config_path(RID)).read_text())
+    self.assertEqual((derived["model_name"], derived["aliases"]), ("qwen4-test-model", [RID]))
 
     # The hook, from the checkout under the spaced HOME: it must run `sync --quiet` of that very helper.
     self.assertEqual(sbx.run([helper, "install-hook"]).returncode, 0)

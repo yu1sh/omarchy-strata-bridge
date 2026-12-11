@@ -844,33 +844,94 @@ class CleanInstallDiagnostics(unittest.TestCase):
         self.assertEqual(result["models"], [])
 
 
+def serve_models(test, ids, key, enforce=True, port=0):
+  """A stand-in for `strata serve`: /v1/models lists `ids`, and with `enforce` only to the key."""
+
+  class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+      pass
+
+    def do_GET(self):
+      if enforce and self.headers.get("Authorization") != f"Bearer {key}":
+        self.send_response(401)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+        return
+      body = json.dumps({"data": [{"id": model} for model in ids]}).encode()
+      self.send_response(200)
+      self.send_header("Content-Length", str(len(body)))
+      self.end_headers()
+      self.wfile.write(body)
+
+  server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
+  threading.Thread(target=server.serve_forever, daemon=True).start()
+  test.addCleanup(server.server_close)
+  test.addCleanup(server.shutdown)
+  return server.server_port
+
+
+def strata_ids(config):
+  """What Strata lists in /v1/models for a run config: its model_name, then each alias."""
+  return [config["model_name"], *config.get("aliases", [])]
+
+
+class DerivedConfig(InProcessBridge):
+  """The config the unit serves keeps the source's model_name (Strata looks up per-model settings
+  by it) and answers to the bridge's id as an alias."""
+
+  def derive(self, source=None):
+    path = self.bridge.derive_config(RID, {"source": source or self.sbx.source}, self.sbx.ports[RID])
+    return json.loads(Path(path).read_text())
+
+  def source_with(self, drop=(), **fields):
+    config = json.loads(Path(self.sbx.source).read_text())
+    config.update(fields)
+    for field in drop:
+      config.pop(field)
+    path = Path(self.sbx.home, "src", "variant.json")
+    path.write_text(json.dumps(config))
+    return str(path)
+
+  def test_keeps_model_name_adds_the_id_and_drops_the_keys(self):
+    config = self.derive()
+    self.assertEqual(config["model_name"], "qwen4-test-model")
+    self.assertEqual(config["aliases"], [RID])
+    self.assertEqual((config["host"], config["port"], config["open_browser"]), ("127.0.0.1", self.sbx.ports[RID], False))
+    self.assertNotIn("api_key", config)
+    self.assertNotIn("api_keys", config)
+    self.assertNotIn("aliases", json.loads(Path(self.sbx.source).read_text()), "the source run config is never edited")
+
+  def test_the_id_is_added_once_after_the_existing_aliases(self):
+    for aliases, expected in ((["qwen4", "q4"], ["qwen4", "q4", RID]), (["qwen4", RID, "q4"], ["qwen4", RID, "q4"]), ([], [RID])):
+      with self.subTest(aliases=aliases):
+        self.assertEqual(self.derive(self.source_with(aliases=aliases))["aliases"], expected)
+
+  def test_wait_ready_finds_the_id_among_the_served_models(self):
+    config = self.derive()
+    key = self.bridge.ensure_key()
+    serve_models(self, strata_ids(config), key, port=self.sbx.ports[RID])
+    result = self.sbx.bridge("wait-ready", RID, "--timeout", "10", "--interval", "0.1")
+    self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+    self.assertIn(f"{RID} is ready", result.stdout)
+
+
+  def test_an_engine_only_config_is_served_under_the_id(self):
+    # `load_run_config` accepts an exe without a model_name; the id is then the model_name itself.
+    config = self.derive(self.source_with(drop=["model_name"]))
+    self.assertEqual(config["model_name"], RID)
+    self.assertNotIn("aliases", config)
+    key = self.bridge.ensure_key()
+    serve_models(self, strata_ids(config), key, port=self.sbx.ports[RID])
+    result = self.sbx.bridge("wait-ready", RID, "--timeout", "10", "--interval", "0.1")
+    self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+
+
 class ServerCheck(unittest.TestCase):
   """The check every start runs: a server that does not enforce the key is refused."""
 
   def serve(self, enforce):
     key = "k" * 32
-
-    class Handler(http.server.BaseHTTPRequestHandler):
-      def log_message(self, *args):
-        pass
-
-      def do_GET(self):
-        if enforce and self.headers.get("Authorization") != f"Bearer {key}":
-          self.send_response(401)
-          self.send_header("Content-Length", "0")
-          self.end_headers()
-          return
-        body = json.dumps({"data": [{"id": RID}]}).encode()
-        self.send_response(200)
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    self.addCleanup(server.server_close)
-    self.addCleanup(server.shutdown)
-    return server.server_port, key
+    return serve_models(self, ["qwen4-test-model", RID], key, enforce), key
 
   def test_enforcing_server_is_ready(self):
     bridge = load_bridge()

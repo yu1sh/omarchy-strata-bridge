@@ -180,8 +180,9 @@ Replace `host` and `strata-id` with your host name and model ID.
   environment as sensitive.
 - The run config Strata serves is a derived copy under
   `~/.local/state/omarchy/strata-bridge/configs/<id>.json` (mode 0600) with host `127.0.0.1`, the
-  port from `ports.json`, `model_name` set to the model id, and any `api_key`/`api_keys` removed. Your
-  source run config is never edited.
+  port from `ports.json`, the model id added to `aliases` (`model_name` is kept, because Strata looks
+  up per-model settings by it), and any `api_key`/`api_keys` removed. Your source run config is never
+  edited.
 - After every start `strata-bridge wait-ready` checks the server: 401/403 without the key, 200 with
   it, and the model ID listed in `/v1/models`. Failure of this check fails the unit's start. The
   engine repeats its own pre-use check on the first start (`unchecked` in the manifest).

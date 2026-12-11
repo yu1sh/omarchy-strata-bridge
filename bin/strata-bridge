@@ -1127,11 +1127,15 @@ def cmd_status(args):
 # ------------------------------------------------------------------ run, wait-ready, hook started|stopped (called by the unit)
 
 def derive_config(rid, entry, port):
-  """The run config this unit serves: the source's, as the model of this id, on loopback, with no
+  """The run config this unit serves: the source's, also answering to this id, on loopback, with no
   key of its own. The key comes from the environment, so it is in no file and no argument."""
   config = load_run_config(entry["source"])
   config = copy.deepcopy(config)
-  config["model_name"] = rid
+  # model_name stays: Strata looks up per-model settings (a native pack's --spec, ...) by it.
+  aliases = list(config.get("aliases") or [])
+  if rid not in aliases:
+    aliases.append(rid)
+  config["aliases"] = aliases
   config["host"] = LOOPBACK
   config["port"] = port
   config["open_browser"] = False

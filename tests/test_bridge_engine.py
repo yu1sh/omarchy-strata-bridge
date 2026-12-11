@@ -103,7 +103,7 @@ class EndToEnd(unittest.TestCase):
     self.assertEqual(fetch(port, key="not-the-key-not-the-key")[0], 401)
     code, body = fetch(port, key=key)
     self.assertEqual(code, 200)
-    self.assertEqual([m["id"] for m in json.loads(body)["data"]], [RID])
+    self.assertEqual([m["id"] for m in json.loads(body)["data"]], ["qwen4-test-model", RID])
     self.assertEqual(fetch(port, "/status")[0], 401)
     # The model listens on loopback only.
     listening = subprocess.run(["ss", "-ltn", f"sport = :{port}"], capture_output=True, text=True).stdout
@@ -116,7 +116,8 @@ class EndToEnd(unittest.TestCase):
     path = s.path(".local", "state", "omarchy", "strata-bridge", "configs", f"{RID}.json")
     self.assertEqual(oct(os.stat(path).st_mode & 0o777), "0o600")
     config = load_json(path)
-    self.assertEqual((config["model_name"], config["host"], config["port"]), (RID, "127.0.0.1", s.ports[RID]))
+    self.assertEqual((config["model_name"], config["aliases"], config["host"], config["port"]),
+                     ("qwen4-test-model", [RID], "127.0.0.1", s.ports[RID]))
     self.assertNotIn("api_key", config)
     self.assertNotIn("api_keys", config)
     self.assertEqual(load_json(s.source)["host"], "0.0.0.0", "the source run config is never edited")
@@ -330,7 +331,7 @@ class StrataPlan(unittest.TestCase):
                             capture_output=True, text=True, env=sbx.env, timeout=60)
     self.assertEqual(result.returncode, 0, result.stderr)
     plan = json.loads(result.stdout)["plan"]
-    self.assertEqual(plan["model_name"], RID)
+    self.assertEqual(plan["model_name"], "qwen4-test-model")
     self.assertEqual(plan["effective"]["host"], "127.0.0.1")
     self.assertNotIn("LEAKED", result.stdout)
 
